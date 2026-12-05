@@ -1,66 +1,155 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
+import { AlertTriangle, X } from 'lucide-react';
 import { Canvas2D } from './components/canvas2d/Canvas2D';
-import { Canvas3D } from './components/canvas3d/Canvas3D';
+import { ForumView } from './components/forum/ForumView';
 import { DesktopSidebar } from './components/layout/DesktopSidebar';
 import { MobileBottomBar } from './components/layout/MobileBottomBar';
 import { TabletFloatingBar } from './components/layout/TabletFloatingBar';
 import { TopBar } from './components/layout/TopBar';
+import { AuthModal } from './components/ui/AuthModal';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ExportImportModal } from './components/ui/ExportImportModal';
+import { IncomingShareModal } from './components/ui/IncomingShareModal';
 import { InspectorPanel } from './components/ui/InspectorPanel';
+import { ShareModal } from './components/ui/ShareModal';
 import { ShortcutsModal } from './components/ui/ShortcutsModal';
 import { SyncModal } from './components/ui/SyncModal';
+import { useI18n } from './i18n/translations';
+import { useAuthStore } from './store/useAuthStore';
+import { useCommunityStore } from './store/useCommunityStore';
 import { useGraphStore } from './store/useGraphStore';
+import { useSettingsStore } from './store/useSettingsStore';
 import { useSyncStore } from './store/useSyncStore';
 
+const Canvas3D = lazy(() =>
+  import('./components/canvas3d/Canvas3D').then((m) => ({ default: m.Canvas3D })),
+);
+
 export function App(): React.ReactElement {
+  const t = useI18n();
+  const initSettings = useSettingsStore((s) => s.initSettings);
   const initialized = useGraphStore((s) => s.initialized);
   const viewMode = useGraphStore((s) => s.viewMode);
+  const setViewMode = useGraphStore((s) => s.setViewMode);
+  const dbError = useGraphStore((s) => s.dbError);
+  const dismissDbError = useGraphStore((s) => s.dismissDbError);
   const statusAnnouncement = useGraphStore((s) => s.statusAnnouncement);
   const initFromDb = useGraphStore((s) => s.initFromDb);
   const initSync = useSyncStore((s) => s.initSync);
 
+  const user = useAuthStore((s) => s.user);
+  const authInitialized = useAuthStore((s) => s.initialized);
+  const initAuth = useAuthStore((s) => s.initAuth);
+  const initCommunity = useCommunityStore((s) => s.initCommunity);
+  const checkUrlForIncomingShare = useCommunityStore((s) => s.checkUrlForIncomingShare);
+
   const [exportOpen, setExportOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [publishPromptTick, setPublishPromptTick] = useState(0);
 
   useEffect(() => {
+    initSettings();
     void initFromDb().then(() => initSync());
-  }, [initFromDb, initSync]);
+    void initAuth();
+    void checkUrlForIncomingShare();
+
+    const onHashChange = () => {
+      void checkUrlForIncomingShare();
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [initSettings, initFromDb, initSync, initAuth, checkUrlForIncomingShare]);
+
+  useEffect(() => {
+    if (!authInitialized) return;
+    void initCommunity(user);
+  }, [authInitialized, user, initCommunity]);
+
+  const isForum = viewMode === 'forum';
 
   return (
     <ReactFlowProvider>
-      <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#0B1120] text-[#F8FAFC]">
+      <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[var(--nv-canvas)] text-[var(--nv-text)]">
         <TopBar
           onOpenExport={() => setExportOpen(true)}
           onOpenSync={() => setSyncOpen(true)}
           onOpenHelp={() => setHelpOpen(true)}
+          onOpenShare={() => setShareOpen(true)}
+          onOpenAuth={() => setAuthOpen(true)}
         />
 
+        {dbError && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-200"
+          >
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
+              {dbError}
+            </span>
+            <button
+              type="button"
+              onClick={dismissDbError}
+              aria-label={t.app.closeMemoryWarning}
+              className="rounded p-1 hover:bg-amber-500/20"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <DesktopSidebar
-            onOpenExport={() => setExportOpen(true)}
-            onOpenSync={() => setSyncOpen(true)}
-          />
+          {!isForum && (
+            <DesktopSidebar
+              onOpenExport={() => setExportOpen(true)}
+              onOpenSync={() => setSyncOpen(true)}
+            />
+          )}
 
           <main className="relative min-w-0 flex-1 overflow-hidden">
             {!initialized ? (
-              <div className="flex h-full w-full items-center justify-center text-sm text-slate-400">
-                Đang nạp dữ liệu từ IndexedDB...
+              <div className="flex h-full w-full items-center justify-center text-sm text-[var(--nv-text-muted)]">
+                {t.app.loadingDb}
               </div>
-            ) : viewMode === '2d' ? (
-              <Canvas2D />
+            ) : isForum ? (
+              <ForumView
+                onOpenAuth={() => setAuthOpen(true)}
+                publishPromptTick={publishPromptTick}
+              />
             ) : (
-              <Canvas3D />
+              <ErrorBoundary
+                fallbackTitle={
+                  viewMode === '3d' ? t.errorBoundary.title3d : t.errorBoundary.title2d
+                }
+                onResetTo2D={viewMode === '3d' ? () => setViewMode('2d') : undefined}
+              >
+                {viewMode === '2d' ? (
+                  <Canvas2D />
+                ) : (
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full w-full items-center justify-center bg-[var(--nv-canvas)] text-sm text-[var(--nv-text-muted)]">
+                        {t.app.loading3d}
+                      </div>
+                    }
+                  >
+                    <Canvas3D />
+                  </Suspense>
+                )}
+              </ErrorBoundary>
             )}
 
-            <TabletFloatingBar />
+            {!isForum && <TabletFloatingBar />}
           </main>
 
-          <InspectorPanel />
+          {!isForum && <InspectorPanel />}
         </div>
 
-        <MobileBottomBar />
+        {!isForum && <MobileBottomBar />}
 
         {/* Live status region for assistive technology (outside toolbars) */}
         <p role="status" aria-live="polite" className="sr-only">
@@ -70,6 +159,21 @@ export function App(): React.ReactElement {
         <ExportImportModal open={exportOpen} onClose={() => setExportOpen(false)} />
         <SyncModal open={syncOpen} onClose={() => setSyncOpen(false)} />
         <ShortcutsModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+        <AuthModal
+          open={authOpen}
+          onClose={() => setAuthOpen(false)}
+          onOpenSync={() => setSyncOpen(true)}
+        />
+        <ShareModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          onOpenAuth={() => setAuthOpen(true)}
+          onPublishToForum={() => {
+            setViewMode('forum');
+            setPublishPromptTick((v) => v + 1);
+          }}
+        />
+        <IncomingShareModal />
       </div>
     </ReactFlowProvider>
   );

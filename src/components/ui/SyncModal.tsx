@@ -1,7 +1,40 @@
-import React, { useState } from 'react';
-import { Cloud, CloudOff, LogOut, RefreshCw, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  Cloud,
+  CloudOff,
+  Copy,
+  KeyRound,
+  Link2,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  Unplug,
+} from 'lucide-react';
+import schemaSql from '../../../supabase/schema.sql?raw';
+import { getOAuthRedirectUri } from '../../db/cloud/oauthPkce';
+import { useI18n } from '../../i18n/translations';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import { useSyncStore } from '../../store/useSyncStore';
+import {
+  CLOUD_SYNC_FILE_NAME,
+  DRIVE_PROVIDER_IDS,
+  type CloudProviderId,
+  type DriveProviderId,
+  type WpsConnectionMode,
+} from '../../types/cloud';
+import { isValidSupabaseUrl } from '../../utils/validation';
+import { CloudProviderIcon } from './CloudProviderIcons';
 import { NativeModal } from './NativeModal';
+
+const ALL_PROVIDERS: readonly CloudProviderId[] = [
+  'google_drive',
+  'onedrive',
+  'wps_drive',
+  'dropbox',
+  'supabase',
+] as const;
 
 export function SyncModal({
   open,
@@ -10,6 +43,9 @@ export function SyncModal({
   open: boolean;
   onClose: () => void;
 }): React.ReactElement {
+  const t = useI18n();
+  const locale = useSettingsStore((s) => s.locale);
+
   const isOnline = useSyncStore((s) => s.isOnline);
   const syncState = useSyncStore((s) => s.syncState);
   const userEmail = useSyncStore((s) => s.userEmail);
@@ -23,56 +59,451 @@ export function SyncModal({
   const signOut = useSyncStore((s) => s.signOut);
   const syncNow = useSyncStore((s) => s.syncNow);
 
+  const activeProvider = useSyncStore((s) => s.activeProvider);
+  const setActiveProvider = useSyncStore((s) => s.setActiveProvider);
+  const drives = useSyncStore((s) => s.drives);
+  const driveStatuses = useSyncStore((s) => s.driveStatuses);
+  const connectDriveOAuth = useSyncStore((s) => s.connectDriveOAuth);
+  const connectDriveToken = useSyncStore((s) => s.connectDriveToken);
+  const disconnectDrive = useSyncStore((s) => s.disconnectDrive);
+  const toggleDriveAutoSync = useSyncStore((s) => s.toggleDriveAutoSync);
+  const syncDrive = useSyncStore((s) => s.syncDrive);
+  const syncAllConnected = useSyncStore((s) => s.syncAllConnected);
+
+  // Supabase form state
   const [url, setUrl] = useState(config.url);
   const [anonKey, setAnonKey] = useState(config.anonKey);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [copiedSql, setCopiedSql] = useState(false);
+
+  // Cloud Drive form state
+  const [clientIdInput, setClientIdInput] = useState('');
+  const [tokenInput, setTokenInput] = useState('');
+  const [wpsMode, setWpsMode] = useState<WpsConnectionMode>('openapi');
+  const [wpsEndpoint, setWpsEndpoint] = useState('');
+  const [showTokenPanel, setShowTokenPanel] = useState(false);
+  const [copiedRedirect, setCopiedRedirect] = useState(false);
+
   const [localMsg, setLocalMsg] = useState<string | null>(null);
+  const [localErr, setLocalErr] = useState<string | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setUrl(config.url);
+    setAnonKey(config.anonKey);
+  }, [config.url, config.anonKey]);
+
+  useEffect(() => {
+    setLocalErr(null);
+    setLocalMsg(null);
+    setTokenInput('');
+    if (activeProvider !== 'supabase') {
+      const creds = drives[activeProvider];
+      setClientIdInput(creds.clientId ?? '');
+      if (activeProvider === 'wps_drive') {
+        setWpsMode(creds.wpsMode ?? 'openapi');
+        setWpsEndpoint(creds.endpointUrl ?? '');
+      }
+    }
+  }, [activeProvider, drives]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const connectedDrivesCount = DRIVE_PROVIDER_IDS.filter((id) =>
+    Boolean(drives[id].accessToken),
+  ).length;
+  const totalConnected = connectedDrivesCount + (userEmail ? 1 : 0);
+  const anySyncing =
+    syncState === 'syncing' ||
+    DRIVE_PROVIDER_IDS.some((id) => driveStatuses[id].syncState === 'syncing');
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateConfig({ url, anonKey });
-    setLocalMsg('Đã lưu cấu hình Supabase cục bộ.');
+    setLocalErr(null);
+    setLocalMsg(null);
+    const trimmedUrl = url.trim();
+    if (trimmedUrl && !isValidSupabaseUrl(trimmedUrl)) {
+      setLocalErr(t.syncModal.invalidUrl);
+      return;
+    }
+    try {
+      await updateConfig({ url: trimmedUrl, anonKey: anonKey.trim() });
+      setLocalMsg(t.syncModal.configSaved);
+    } catch (err) {
+      setLocalErr(err instanceof Error ? err.message : t.syncModal.saveConfigError);
+    }
+  };
+
+  const handleCopySql = async () => {
+    try {
+      await navigator.clipboard.writeText(schemaSql);
+      setCopiedSql(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopiedSql(false), 1800);
+    } catch {
+      setLocalErr(t.syncModal.sqlCopyError);
+    }
+  };
+
+  const handleCopyRedirectUri = async () => {
+    try {
+      await navigator.clipboard.writeText(getOAuthRedirectUri());
+      setCopiedRedirect(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopiedRedirect(false), 1800);
+    } catch {
+      setLocalErr(t.syncModal.sqlCopyError);
+    }
   };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalMsg(null);
+    setLocalErr(null);
     try {
       if (authMode === 'login') {
-        await signIn(email, password);
+        await signIn(email.trim(), password);
       } else {
-        await signUp(email, password);
+        await signUp(email.trim(), password);
       }
     } catch (err) {
-      setLocalMsg(err instanceof Error ? err.message : 'Lỗi xác thực.');
+      setLocalErr(err instanceof Error ? err.message : t.syncModal.authError);
     }
   };
 
-  return (
-    <NativeModal open={open} onClose={onClose} title="Đồng bộ Cloud (Supabase Realtime)">
+  const handleOAuthConnect = async (e: React.FormEvent, id: DriveProviderId) => {
+    e.preventDefault();
+    setLocalMsg(null);
+    setLocalErr(null);
+    try {
+      await connectDriveOAuth(
+        id,
+        clientIdInput,
+        id === 'wps_drive'
+          ? { endpointUrl: wpsEndpoint, wpsMode }
+          : undefined,
+      );
+    } catch (err) {
+      setLocalErr(err instanceof Error ? err.message : t.store.syncFailed);
+    }
+  };
+
+  const handleTokenConnect = async (e: React.FormEvent, id: DriveProviderId) => {
+    e.preventDefault();
+    setLocalMsg(null);
+    setLocalErr(null);
+    try {
+      await connectDriveToken(id, tokenInput, {
+        clientId: clientIdInput,
+        ...(id === 'wps_drive' ? { endpointUrl: wpsEndpoint, wpsMode } : {}),
+      });
+      setTokenInput('');
+    } catch (err) {
+      setLocalErr(err instanceof Error ? err.message : t.store.syncFailed);
+    }
+  };
+
+  const renderDrivePanel = (id: DriveProviderId) => {
+    const creds = drives[id];
+    const status = driveStatuses[id];
+    const isConnected = Boolean(creds.accessToken);
+    const providerName = t.syncModal.providerNames[id];
+    const hintText =
+      id === 'google_drive'
+        ? t.syncModal.driveHintGoogle
+        : id === 'onedrive'
+          ? t.syncModal.driveHintOneDrive
+          : id === 'dropbox'
+            ? t.syncModal.driveHintDropbox
+            : t.syncModal.driveHintWps;
+
+    const activeError = localErr || status.lastError;
+    const activeBanner = activeError || localMsg || status.lastSummary;
+
+    return (
       <div className="space-y-4">
-        {/* Status Banner */}
-        <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 text-xs">
+        {activeBanner && (
+          <div
+            role={activeError ? 'alert' : 'status'}
+            className={`rounded-xl px-3.5 py-2.5 text-xs ${
+              activeError
+                ? 'border border-rose-500/40 bg-rose-500/10 text-rose-500'
+                : 'border border-[var(--nv-border)] bg-[var(--nv-muted)] text-[var(--nv-text)]'
+            }`}
+          >
+            {activeBanner}
+          </div>
+        )}
+
+        {isConnected ? (
+          <div className="space-y-4 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)]">
+                  <CloudProviderIcon provider={id} className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-[var(--nv-text)]">
+                      {creds.accountName || creds.accountEmail || t.syncModal.driveAccountFallback}
+                    </span>
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--nv-emerald)]">
+                      {t.syncModal.driveConnected}
+                    </span>
+                  </div>
+                  <div className="text-xs text-[var(--nv-text-muted)]">
+                    {creds.accountEmail ? `${creds.accountEmail} · ` : ''}
+                    {t.syncModal.driveSyncFileLabel}:{' '}
+                    <code className="text-[var(--nv-accent)]">{CLOUD_SYNC_FILE_NAME}</code>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void syncDrive(id)}
+                disabled={status.syncState === 'syncing' || !isOnline}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600 disabled:opacity-40"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${status.syncState === 'syncing' ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                {t.syncModal.syncBtn}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--nv-border)] pt-3 text-xs">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--nv-text)]">
+                <input
+                  type="checkbox"
+                  checked={creds.autoSync}
+                  onChange={() => toggleDriveAutoSync(id)}
+                />
+                <span>{t.syncModal.driveAutoSync}</span>
+              </label>
+
+              <div className="flex items-center gap-3">
+                {status.lastSyncedAt && (
+                  <span className="text-[11px] text-[var(--nv-text-muted)]">
+                    {t.syncModal.lastSync(
+                      new Date(status.lastSyncedAt).toLocaleTimeString(
+                        locale === 'vi' ? 'vi-VN' : 'en-US',
+                      ),
+                    )}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => disconnectDrive(id)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-500 hover:bg-rose-500/20"
+                >
+                  <Unplug className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t.syncModal.driveDisconnect}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-xs leading-relaxed text-[var(--nv-text-muted)]">{hintText}</p>
+
+            {/* OAuth 2.0 PKCE Form */}
+            <form
+              onSubmit={(e) => void handleOAuthConnect(e, id)}
+              className="space-y-3 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-4"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--nv-text)]">
+                <Link2 className="h-4 w-4 text-[var(--nv-accent)]" aria-hidden="true" />
+                {t.syncModal.driveOAuthHeading}
+              </div>
+
+              {id === 'wps_drive' && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <span className="mb-1 block text-xs text-[var(--nv-text-muted)]">
+                      {t.syncModal.wpsModeLabel}
+                    </span>
+                    <div className="inline-flex w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] p-0.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setWpsMode('openapi')}
+                        className={`flex-1 rounded-lg px-2 py-1.5 font-medium ${
+                          wpsMode === 'openapi'
+                            ? 'bg-[var(--nv-muted)] text-[var(--nv-text)]'
+                            : 'text-[var(--nv-text-muted)]'
+                        }`}
+                      >
+                        {t.syncModal.wpsModeOpenApi}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWpsMode('webdav')}
+                        className={`flex-1 rounded-lg px-2 py-1.5 font-medium ${
+                          wpsMode === 'webdav'
+                            ? 'bg-[var(--nv-muted)] text-[var(--nv-text)]'
+                            : 'text-[var(--nv-text-muted)]'
+                        }`}
+                      >
+                        {t.syncModal.wpsModeWebDav}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="wps-endpoint"
+                      className="mb-1 block text-xs text-[var(--nv-text-muted)]"
+                    >
+                      {t.syncModal.wpsEndpointLabel}
+                    </label>
+                    <input
+                      id="wps-endpoint"
+                      type="url"
+                      value={wpsEndpoint}
+                      onChange={(e) => setWpsEndpoint(e.target.value)}
+                      placeholder={t.syncModal.wpsEndpointPlaceholder}
+                      className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor={`drive-client-id-${id}`}
+                  className="mb-1 block text-xs text-[var(--nv-text-muted)]"
+                >
+                  {t.syncModal.driveClientIdLabel}
+                </label>
+                <input
+                  id={`drive-client-id-${id}`}
+                  type="text"
+                  value={clientIdInput}
+                  onChange={(e) => setClientIdInput(e.target.value)}
+                  placeholder={t.syncModal.driveClientIdPlaceholder}
+                  className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-[11px]">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[var(--nv-text-muted)]">{t.syncModal.driveRedirectUriLabel}</div>
+                  <code className="block truncate font-mono text-[var(--nv-accent)]">
+                    {getOAuthRedirectUri()}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyRedirectUri}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-muted)] px-2.5 py-1 text-[11px] font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)]"
+                >
+                  {copiedRedirect ? (
+                    <>
+                      <Check className="h-3 w-3 text-[var(--nv-emerald)]" aria-hidden="true" />
+                      {t.syncModal.driveCopiedRedirect}
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" aria-hidden="true" />
+                      {t.syncModal.driveCopyRedirect}
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                disabled={status.syncState === 'syncing' || !isOnline}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 py-2.5 text-xs font-semibold text-white transition hover:bg-sky-600 disabled:opacity-40"
+              >
+                <CloudProviderIcon provider={id} className="h-4 w-4" />
+                {t.syncModal.driveConnectOAuthBtn(providerName)}
+              </button>
+            </form>
+
+            {/* Collapsible Direct Access Token Mode */}
+            <div className="rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)]">
+              <button
+                type="button"
+                aria-expanded={showTokenPanel}
+                onClick={() => setShowTokenPanel((v) => !v)}
+                className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-medium text-[var(--nv-text)]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <KeyRound className="h-3.5 w-3.5 text-[var(--nv-text-muted)]" aria-hidden="true" />
+                  {t.syncModal.driveOrTokenHeading}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 text-[var(--nv-text-muted)] transition-transform ${
+                    showTokenPanel ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {showTokenPanel && (
+                <form
+                  onSubmit={(e) => void handleTokenConnect(e, id)}
+                  className="space-y-2.5 border-t border-[var(--nv-border)] p-4"
+                >
+                  <input
+                    type="password"
+                    required
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                    placeholder={t.syncModal.driveTokenPlaceholder}
+                    aria-label={t.syncModal.driveTokenPlaceholder}
+                    className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={status.syncState === 'syncing' || !isOnline}
+                    className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] py-2 text-xs font-semibold text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)] disabled:opacity-40"
+                  >
+                    {t.syncModal.driveConnectTokenBtn}
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderSupabasePanel = () => {
+    const displayError = localErr || lastError;
+    const displayBanner = displayError || localMsg || lastSummary;
+
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-3.5 text-xs">
           <div className="flex items-center gap-2.5">
             {isOnline ? (
-              <Cloud className="h-5 w-5 text-emerald-400" aria-hidden="true" />
+              <Cloud className="h-5 w-5 text-[var(--nv-emerald)]" aria-hidden="true" />
             ) : (
-              <CloudOff className="h-5 w-5 text-amber-400" aria-hidden="true" />
+              <CloudOff className="h-5 w-5 text-amber-500" aria-hidden="true" />
             )}
             <div>
-              <div className="font-semibold text-slate-100">
+              <div className="font-semibold text-[var(--nv-text)]">
                 {!isOnline
-                  ? 'Đang Offline (Local-first IndexedDB)'
+                  ? t.syncModal.statusOffline
                   : userEmail
-                    ? `Đã kết nối: ${userEmail}`
-                    : 'Chế độ Local-first (Chưa đăng nhập Cloud)'}
+                    ? t.syncModal.statusConnected(userEmail)
+                    : t.syncModal.statusLocal}
               </div>
-              <div className="text-slate-400">
+              <div className="text-[var(--nv-text-muted)]">
                 {lastSyncedAt
-                  ? `Đồng bộ gần nhất: ${new Date(lastSyncedAt).toLocaleTimeString('vi-VN')}`
-                  : 'Mọi thay đổi được lưu ngay vào IndexedDB với độ trễ bằng 0.'}
+                  ? t.syncModal.lastSync(
+                      new Date(lastSyncedAt).toLocaleTimeString(locale === 'vi' ? 'vi-VN' : 'en-US'),
+                    )
+                  : t.syncModal.localFirstDesc}
               </div>
             </div>
           </div>
@@ -82,41 +513,60 @@ export function SyncModal({
               type="button"
               onClick={() => void syncNow()}
               disabled={syncState === 'syncing' || !isOnline}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-40"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              Đồng bộ
+              {t.syncModal.syncBtn}
             </button>
           )}
         </div>
 
-        {(lastError || localMsg || lastSummary) && (
+        {displayBanner && (
           <div
+            role={displayError ? 'alert' : 'status'}
             className={`rounded-xl px-3.5 py-2.5 text-xs ${
-              lastError
-                ? 'border border-rose-500/40 bg-rose-950/50 text-rose-200'
-                : 'border border-slate-700 bg-slate-900 text-slate-200'
+              displayError
+                ? 'border border-rose-500/40 bg-rose-500/10 text-rose-500'
+                : 'border border-[var(--nv-border)] bg-[var(--nv-muted)] text-[var(--nv-text)]'
             }`}
           >
-            {lastError || localMsg || lastSummary}
+            {displayBanner}
           </div>
         )}
 
-        {/* Supabase Project Config */}
         <form
           onSubmit={handleSaveConfig}
-          className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4"
+          className="space-y-3 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-4"
         >
-          <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
-            <ShieldCheck className="h-4 w-4 text-sky-400" aria-hidden="true" />
-            1. Cấu hình Supabase Project
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--nv-text)]">
+              <ShieldCheck className="h-4 w-4 text-[var(--nv-accent)]" aria-hidden="true" />
+              {t.syncModal.configHeading}
+            </div>
+            <button
+              type="button"
+              onClick={handleCopySql}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--nv-accent)] hover:border-[var(--nv-accent)]"
+            >
+              {copiedSql ? (
+                <>
+                  <Check className="h-3 w-3 text-[var(--nv-emerald)]" aria-hidden="true" />
+                  {t.syncModal.copiedSql}
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" aria-hidden="true" />
+                  {t.syncModal.copySql}
+                </>
+              )}
+            </button>
           </div>
           <div>
-            <label htmlFor="sb-url" className="mb-1 block text-xs text-slate-400">
-              Supabase URL
+            <label htmlFor="sb-url" className="mb-1 block text-xs text-[var(--nv-text-muted)]">
+              {t.syncModal.urlLabel}
             </label>
             <input
               id="sb-url"
@@ -124,12 +574,12 @@ export function SyncModal({
               value={url}
               placeholder="https://xyzcompany.supabase.co"
               onChange={(e) => setUrl(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
+              className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
             />
           </div>
           <div>
-            <label htmlFor="sb-key" className="mb-1 block text-xs text-slate-400">
-              Supabase Anon Key
+            <label htmlFor="sb-key" className="mb-1 block text-xs text-[var(--nv-text-muted)]">
+              {t.syncModal.keyLabel}
             </label>
             <input
               id="sb-key"
@@ -137,65 +587,72 @@ export function SyncModal({
               value={anonKey}
               placeholder="eyJhbGciOi..."
               onChange={(e) => setAnonKey(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
+              className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
             />
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-slate-400">
-              Chạy file <code className="text-sky-300">supabase/schema.sql</code> trên project của bạn.
+            <span className="text-[11px] text-[var(--nv-text-muted)]">
+              {t.syncModal.schemaHintPrefix}{' '}
+              <code className="text-[var(--nv-accent)]">supabase/schema.sql</code>{' '}
+              {t.syncModal.schemaHintSuffix}
             </span>
             <button
               type="submit"
-              className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+              className="shrink-0 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)]"
             >
-              Lưu cấu hình
+              {t.syncModal.saveConfigBtn}
             </button>
           </div>
         </form>
 
-        {/* Auth Section */}
         {userEmail ? (
-          <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-xs">
+          <div className="flex items-center justify-between rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-4 text-xs">
             <div>
-              <div className="font-medium text-slate-200">Tài khoản đang đồng bộ</div>
-              <div className="text-slate-400">{userEmail} · Last-Write-Wins (updatedAt)</div>
+              <div className="font-medium text-[var(--nv-text)]">{t.syncModal.activeAccount}</div>
+              <div className="text-[var(--nv-text-muted)]">
+                {userEmail} · {t.syncModal.lwwNote}
+              </div>
             </div>
             <button
               type="button"
               onClick={() => void signOut()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/25"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-500 hover:bg-rose-500/20"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              Đăng xuất
+              {t.syncModal.signOutBtn}
             </button>
           </div>
         ) : (
           <form
             onSubmit={handleAuthSubmit}
-            className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4"
+            className="space-y-3 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-4"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                2. Tài khoản đồng bộ
+              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--nv-text)]">
+                {t.syncModal.accountHeading}
               </span>
-              <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+              <div className="inline-flex rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setAuthMode('login')}
                   className={`rounded-md px-2.5 py-0.5 ${
-                    authMode === 'login' ? 'bg-slate-700 text-white' : 'text-slate-400'
+                    authMode === 'login'
+                      ? 'bg-[var(--nv-muted)] font-semibold text-[var(--nv-text)]'
+                      : 'text-[var(--nv-text-muted)]'
                   }`}
                 >
-                  Đăng nhập
+                  {t.syncModal.loginTab}
                 </button>
                 <button
                   type="button"
                   onClick={() => setAuthMode('signup')}
                   className={`rounded-md px-2.5 py-0.5 ${
-                    authMode === 'signup' ? 'bg-slate-700 text-white' : 'text-slate-400'
+                    authMode === 'signup'
+                      ? 'bg-[var(--nv-muted)] font-semibold text-[var(--nv-text)]'
+                      : 'text-[var(--nv-text-muted)]'
                   }`}
                 >
-                  Đăng ký
+                  {t.syncModal.signupTab}
                 </button>
               </div>
             </div>
@@ -206,9 +663,9 @@ export function SyncModal({
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email"
-                aria-label="Email"
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
+                placeholder={t.syncModal.emailPlaceholder}
+                aria-label={t.syncModal.emailPlaceholder}
+                className="rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
               />
               <input
                 type="password"
@@ -216,20 +673,106 @@ export function SyncModal({
                 minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Mật khẩu (>= 6 ký tự)"
-                aria-label="Mật khẩu"
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
+                placeholder={t.syncModal.passwordPlaceholder}
+                aria-label={t.syncModal.passwordPlaceholder}
+                className="rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
               />
             </div>
 
             <button
               type="submit"
-              className="w-full rounded-xl bg-sky-500 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
+              className="w-full rounded-xl bg-sky-500 py-2 text-xs font-semibold text-white transition hover:bg-sky-600"
             >
-              {authMode === 'login' ? 'Đăng nhập & Đồng bộ ngay' : 'Tạo tài khoản mới'}
+              {authMode === 'login' ? t.syncModal.loginSubmit : t.syncModal.signupSubmit}
             </button>
           </form>
         )}
+      </div>
+    );
+  };
+
+  return (
+    <NativeModal
+      open={open}
+      onClose={onClose}
+      title={t.syncModal.cloudTitle}
+      maxWidthClass="max-w-2xl"
+    >
+      <div className="space-y-4">
+        {/* Global Connected Summary Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] px-3.5 py-2.5 text-xs">
+          <div className="flex items-center gap-2">
+            {isOnline ? (
+              <Cloud className="h-4 w-4 text-[var(--nv-emerald)]" aria-hidden="true" />
+            ) : (
+              <CloudOff className="h-4 w-4 text-amber-500" aria-hidden="true" />
+            )}
+            <span className="font-medium text-[var(--nv-text)]">
+              {t.syncModal.connectedClouds(totalConnected)}
+            </span>
+          </div>
+
+          {totalConnected > 0 && (
+            <button
+              type="button"
+              onClick={() => void syncAllConnected()}
+              disabled={anySyncing || !isOnline}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-600 disabled:opacity-40"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${anySyncing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              {t.syncModal.syncAllBtn}
+            </button>
+          )}
+        </div>
+
+        {/* 5 Cloud Provider Selector Pills */}
+        <div
+          role="tablist"
+          aria-label={t.syncModal.cloudTitle}
+          className="grid grid-cols-2 gap-2 sm:grid-cols-5"
+        >
+          {ALL_PROVIDERS.map((providerId) => {
+            const selected = activeProvider === providerId;
+            const connected =
+              providerId === 'supabase'
+                ? Boolean(userEmail)
+                : Boolean(drives[providerId].accessToken);
+
+            return (
+              <button
+                key={providerId}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setActiveProvider(providerId)}
+                className={`relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 text-center transition ${
+                  selected
+                    ? 'border-[var(--nv-accent)] bg-sky-500/10 text-[var(--nv-text)] shadow-sm'
+                    : 'border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-text-muted)] hover:border-[var(--nv-border-strong)] hover:text-[var(--nv-text)]'
+                }`}
+              >
+                {connected && (
+                  <span
+                    className="absolute right-2 top-2 h-2 w-2 rounded-full bg-emerald-500"
+                    title={t.syncModal.driveConnected}
+                  />
+                )}
+                <CloudProviderIcon provider={providerId} className="h-5 w-5" />
+                <span className="text-[11px] font-semibold leading-tight">
+                  {t.syncModal.providerNames[providerId]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Active Provider Panel */}
+        {activeProvider === 'supabase'
+          ? renderSupabasePanel()
+          : renderDrivePanel(activeProvider)}
       </div>
     </NativeModal>
   );

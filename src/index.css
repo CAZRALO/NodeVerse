@@ -1,24 +1,139 @@
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
 
+/* NodeVerse — Modern Minimal Light & Dark Design System */
 :root {
+  color-scheme: light dark;
+
+  /* Light theme defaults (Swiss Minimal) */
+  --nv-canvas: #f6f8fc;
+  --nv-canvas-dot: #cbd5e1;
+  --nv-ambient-1: rgba(14, 165, 233, 0.09);
+  --nv-ambient-2: rgba(99, 102, 241, 0.06);
+  --nv-chrome: rgba(255, 255, 255, 0.88);
+  --nv-surface: #ffffff;
+  --nv-surface-elevated: #ffffff;
+  --nv-muted: #f1f5f9;
+  --nv-hover: rgba(15, 23, 42, 0.06);
+  --nv-border: #e2e8f0;
+  --nv-border-strong: #cbd5e1;
+  --nv-text: #0f172a;
+  --nv-text-muted: #475569;
+  --nv-text-subtle: #64748b;
+  --nv-accent: #0284c7;
+  --nv-emerald: #059669;
+  --nv-destructive: #dc2626;
+  --nv-backdrop: rgba(15, 23, 42, 0.36);
+  --nv-pressed-bg: rgba(5, 150, 105, 0.14);
+  --nv-pressed-border: rgba(5, 150, 105, 0.5);
+  --nv-pressed-text: #047857;
+  --nv-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
+  --nv-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --nv-shadow-lg: 0 22px 54px rgba(15, 23, 42, 0.16);
+  --scrollbar-track: #f1f5f9;
+  --scrollbar-thumb: #94a3b8;
+
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+/* Fallback for browsers without light-dark() when OS prefers dark */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --nv-canvas: #090d16;
+    --nv-canvas-dot: #1e293b;
+    --nv-ambient-1: rgba(56, 189, 248, 0.08);
+    --nv-ambient-2: rgba(139, 92, 246, 0.065);
+    --nv-chrome: rgba(13, 18, 30, 0.88);
+    --nv-surface: #121929;
+    --nv-surface-elevated: #172033;
+    --nv-muted: #1a2336;
+    --nv-hover: rgba(148, 163, 184, 0.12);
+    --nv-border: #233046;
+    --nv-border-strong: #334155;
+    --nv-text: #f8fafc;
+    --nv-text-muted: #94a3b8;
+    --nv-text-subtle: #64748b;
+    --nv-accent: #38bdf8;
+    --nv-emerald: #22c55e;
+    --nv-destructive: #ef4444;
+    --nv-backdrop: rgba(2, 6, 23, 0.72);
+    --nv-pressed-bg: rgba(34, 197, 94, 0.16);
+    --nv-pressed-border: rgba(34, 197, 94, 0.55);
+    --nv-pressed-text: #4ade80;
+    --nv-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.32);
+    --nv-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42);
+    --nv-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
+    --scrollbar-track: #0f172a;
+    --scrollbar-thumb: #475569;
+  }
+}
+
+/* Reflect explicit <meta name="color-scheme"> override in CSS (dark-mode-toggle) */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
-  --color-canvas: #0b1120;
-  --color-chrome: #0f172a;
-  --color-surface: #1b2336;
-  --color-muted: #272f42;
-  --color-border: #334155;
-  --color-border-strong: #475569;
-  --color-text: #f8fafc;
-  --color-text-muted: #94a3b8;
-  --color-accent: #22c55e;
-  --color-cyan: #38bdf8;
-  --color-destructive: #ef4444;
+  --nv-canvas: #090d16;
+  --nv-canvas-dot: #1e293b;
+  --nv-ambient-1: rgba(56, 189, 248, 0.08);
+  --nv-ambient-2: rgba(139, 92, 246, 0.065);
+  --nv-chrome: rgba(13, 18, 30, 0.88);
+  --nv-surface: #121929;
+  --nv-surface-elevated: #172033;
+  --nv-muted: #1a2336;
+  --nv-hover: rgba(148, 163, 184, 0.12);
+  --nv-border: #233046;
+  --nv-border-strong: #334155;
+  --nv-text: #f8fafc;
+  --nv-text-muted: #94a3b8;
+  --nv-text-subtle: #64748b;
+  --nv-accent: #38bdf8;
+  --nv-emerald: #22c55e;
+  --nv-destructive: #ef4444;
+  --nv-backdrop: rgba(2, 6, 23, 0.72);
+  --nv-pressed-bg: rgba(34, 197, 94, 0.16);
+  --nv-pressed-border: rgba(34, 197, 94, 0.55);
+  --nv-pressed-text: #4ade80;
+  --nv-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.32);
+  --nv-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --nv-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
   --scrollbar-track: #0f172a;
   --scrollbar-thumb: #475569;
-  accent-color: var(--color-accent);
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  font-family: 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+  --nv-canvas: #f6f8fc;
+  --nv-canvas-dot: #cbd5e1;
+  --nv-ambient-1: rgba(14, 165, 233, 0.09);
+  --nv-ambient-2: rgba(99, 102, 241, 0.06);
+  --nv-chrome: rgba(255, 255, 255, 0.88);
+  --nv-surface: #ffffff;
+  --nv-surface-elevated: #ffffff;
+  --nv-muted: #f1f5f9;
+  --nv-hover: rgba(15, 23, 42, 0.06);
+  --nv-border: #e2e8f0;
+  --nv-border-strong: #cbd5e1;
+  --nv-text: #0f172a;
+  --nv-text-muted: #475569;
+  --nv-text-subtle: #64748b;
+  --nv-accent: #0284c7;
+  --nv-emerald: #059669;
+  --nv-destructive: #dc2626;
+  --nv-backdrop: rgba(15, 23, 42, 0.36);
+  --nv-pressed-bg: rgba(5, 150, 105, 0.14);
+  --nv-pressed-border: rgba(5, 150, 105, 0.5);
+  --nv-pressed-text: #047857;
+  --nv-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
+  --nv-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --nv-shadow-lg: 0 22px 54px rgba(15, 23, 42, 0.16);
+  --scrollbar-track: #f1f5f9;
+  --scrollbar-thumb: #94a3b8;
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    accent-color: light-dark(#059669, #22c55e);
+    scrollbar-color: light-dark(#94a3b8, #475569) light-dark(#f1f5f9, #0f172a);
+  }
 }
 
 .font-mono-heading {
@@ -32,10 +147,17 @@ body,
   width: 100%;
   margin: 0;
   padding: 0;
-  background-color: var(--color-canvas);
-  color: var(--color-text);
+  background-color: var(--nv-canvas);
+  color: var(--nv-text);
   overflow: hidden;
   overscroll-behavior: none;
+}
+
+/* Subtle ambient canvas glow for modern minimal spatial depth */
+.nv-canvas-ambient {
+  background-image:
+    radial-gradient(640px 420px at 18% 15%, var(--nv-ambient-1), transparent 72%),
+    radial-gradient(560px 380px at 84% 82%, var(--nv-ambient-2), transparent 74%);
 }
 
 /* Scrollbar styling + @supports legacy WebKit fallback per modern-web-guidance */
@@ -73,13 +195,22 @@ dialog.nexus-dialog[open] {
   margin: auto;
   max-height: min(88dvh, 760px);
   width: min(92vw, 560px);
-  border-radius: 16px;
-  border: 1px solid var(--color-border);
-  background-color: var(--color-chrome);
-  color: var(--color-text);
+  border-radius: 20px;
+  border: 1px solid var(--nv-border);
+  background-color: var(--nv-surface);
+  color: var(--nv-text);
   padding: 0;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  box-shadow: var(--nv-shadow-lg);
   overflow: hidden;
+}
+
+dialog.nexus-dialog.nv-modal-lg[open] {
+  width: min(94vw, 720px);
+}
+
+dialog.nexus-dialog.nv-modal-xl[open] {
+  width: min(95vw, 940px);
+  max-height: min(92dvh, 840px);
 }
 
 dialog.nexus-dialog:modal {
@@ -87,8 +218,8 @@ dialog.nexus-dialog:modal {
 }
 
 dialog.nexus-dialog::backdrop {
-  background-color: rgba(2, 6, 23, 0.72);
-  backdrop-filter: blur(4px);
+  background-color: var(--nv-backdrop);
+  backdrop-filter: blur(6px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -105,15 +236,15 @@ button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--color-cyan);
+  outline: 2px solid var(--nv-accent);
   outline-offset: 2px;
 }
 
 [role="toolbar"] button[aria-pressed="true"] {
-  background-color: rgba(34, 197, 94, 0.18);
-  color: #4ade80;
-  border-color: rgba(34, 197, 94, 0.55);
-  box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.35);
+  background-color: var(--nv-pressed-bg);
+  color: var(--nv-pressed-text);
+  border-color: var(--nv-pressed-border);
+  box-shadow: inset 0 0 0 1px var(--nv-pressed-border);
 }
 
 [role="toolbar"] button[aria-disabled="true"] {
@@ -122,7 +253,7 @@ select:focus-visible {
 }
 
 [role="toolbar"] [role="separator"] {
-  border-color: var(--color-border);
+  border-color: var(--nv-border);
 }
 
 @media (pointer: coarse) {
@@ -134,8 +265,8 @@ select:focus-visible {
 
 @media (hover: hover) {
   .toolbar-btn-hover:hover:not([aria-disabled="true"]) {
-    background-color: rgba(51, 65, 85, 0.65);
-    color: #f8fafc;
+    background-color: var(--nv-hover);
+    color: var(--nv-text);
   }
 }
 
@@ -157,7 +288,7 @@ select:focus-visible {
   }
 }
 
-/* React Flow dark OLED theme overrides */
+/* React Flow theme-aware chrome overrides */
 .react-flow__pane {
   cursor: grab;
 }
@@ -167,25 +298,26 @@ select:focus-visible {
 }
 
 .react-flow__controls {
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid #334155;
-  border-radius: 12px;
+  background: var(--nv-chrome);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--nv-border);
+  border-radius: 14px;
   overflow: hidden;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--nv-shadow-md);
 }
 
 .react-flow__controls-button {
   background: transparent;
-  border-bottom: 1px solid #1e293b;
-  color: #cbd5e1;
+  border-bottom: 1px solid var(--nv-border);
+  color: var(--nv-text-muted);
   fill: currentColor;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
 }
 
 .react-flow__controls-button:hover {
-  background: #1e293b;
-  color: #f8fafc;
+  background: var(--nv-hover);
+  color: var(--nv-text);
 }
 
 .react-flow__controls-button svg {
@@ -194,15 +326,28 @@ select:focus-visible {
 }
 
 .react-flow__minimap {
-  background: rgba(15, 23, 42, 0.92);
-  border: 1px solid #334155;
-  border-radius: 12px;
+  background: var(--nv-chrome);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--nv-border);
+  border-radius: 14px;
   overflow: hidden;
+  box-shadow: var(--nv-shadow-md);
 }
 
 .react-flow__selection {
-  background: rgba(56, 189, 248, 0.12);
-  border: 1px dashed rgba(56, 189, 248, 0.75);
+  background: rgba(14, 165, 233, 0.12);
+  border: 1.5px dashed var(--nv-accent);
+  border-radius: 8px;
+}
+
+@keyframes nv-dash-flow {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+.nv-edge-flow {
+  animation: nv-dash-flow 1.2s linear infinite;
 }
 
 /* Safe area helpers for mobile devices */

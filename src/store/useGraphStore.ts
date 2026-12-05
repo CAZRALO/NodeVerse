@@ -20,13 +20,26 @@ import {
 } from '../types/graph';
 import { computeDagreLayout, computeGroupBounds } from '../utils/autoLayout';
 
+import { getTranslations } from '../i18n/translations';
+import { useSettingsStore } from './useSettingsStore';
+
 let dirtyNotifier: (() => void) | null = null;
 export function registerGraphDirtyListener(cb: () => void): void {
   dirtyNotifier = cb;
 }
 
+function tStore() {
+  return getTranslations(useSettingsStore.getState().locale).store;
+}
+
 function notifyDirty(): void {
   if (dirtyNotifier) dirtyNotifier();
+}
+
+function persistSafely(promise: Promise<unknown>, context: string): void {
+  void promise.catch((err) => {
+    console.warn(`[NexusMind IndexedDB] ${context}:`, err);
+  });
 }
 
 function createId(prefix: string): string {
@@ -49,11 +62,13 @@ interface GraphState {
   searchQuery: string;
   inspectorOpen: boolean;
   initialized: boolean;
+  dbError: string | null;
   fitViewTrigger: number;
   focusNode3DTrigger: { nodeId: string; ts: number } | null;
   statusAnnouncement: string;
 
   initFromDb: () => Promise<void>;
+  dismissDbError: () => void;
   setViewMode: (mode: ViewMode) => void;
   setSelectedNodes: (ids: string[]) => void;
   selectSingleNode: (id: string | null, openInspector?: boolean) => void;
@@ -85,6 +100,7 @@ interface GraphState {
   moveGroup: (id: string, dx: number, dy: number, persist?: boolean) => void;
   commitGroupMove: (id: string) => void;
   toggleGroupCollapsed: (id: string) => void;
+  setAllGroupsCollapsed: (collapsed: boolean) => void;
   ungroup: (id: string) => void;
   deleteGroupAndMembers: (id: string) => void;
 
@@ -113,28 +129,45 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   searchQuery: '',
   inspectorOpen: false,
   initialized: false,
+  dbError: null,
   fitViewTrigger: 0,
   focusNode3DTrigger: null,
   statusAnnouncement: '',
 
   initFromDb: async () => {
-    await seedStarterGraphIfNeeded();
-    const { nodes, edges, groups } = await loadActiveGraph();
-    set({
-      nodes,
-      edges,
-      groups,
-      initialized: true,
-      fitViewTrigger: get().fitViewTrigger + 1,
-    });
+    try {
+      await seedStarterGraphIfNeeded();
+      const { nodes, edges, groups } = await loadActiveGraph();
+      set({
+        nodes,
+        edges,
+        groups,
+        initialized: true,
+        dbError: null,
+        fitViewTrigger: get().fitViewTrigger + 1,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : tStore().dbErrorMsg('IndexedDB');
+      set({
+        initialized: true,
+        dbError: tStore().dbErrorMsg(msg),
+      });
+    }
   },
+
+  dismissDbError: () => set({ dbError: null }),
 
   setViewMode: (mode) =>
     set({
       viewMode: mode,
       lassoMode: false,
       editingNodeId: null,
-      statusAnnouncement: mode === '3d' ? 'Đã chuyển sang chế độ đồ thị 3D' : 'Đã chuyển sang chế độ Mindmap 2D',
+      statusAnnouncement:
+        mode === '3d'
+          ? tStore().switched3d
+          : mode === 'forum'
+            ? tStore().switchedForum
+            : tStore().switched2d,
     }),
 
   setSelectedNodes: (ids) =>
@@ -184,7 +217,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   setLassoMode: (active) =>
     set({
       lassoMode: active,
-      statusAnnouncement: active ? 'Đã bật chế độ khoanh vùng Lasso' : 'Đã tắt chế độ khoanh vùng Lasso',
+      statusAnnouncement: active ? tStore().lassoOn : tStore().lassoOff,
     }),
 
   setSearchQuery: (query) => set({ searchQuery: query }),
@@ -208,7 +241,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const colorIdx = get().nodes.length % NODE_COLOR_PALETTE.length;
     const newNode: NodeData = {
       id: createId('node'),
-      title: partial.title ?? 'Ý tưởng mới',
+      title: partial.title ?? tStore().defaultNodeTitle,
       description: partial.description ?? '',
       color: partial.color ?? NODE_COLOR_PALETTE[colorIdx],
       tags: partial.tags ?? [],
@@ -228,10 +261,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       selectedEdgeId: null,
       selectedGroupId: null,
       editingNodeId: newNode.id,
-      statusAnnouncement: `Đã tạo node "${newNode.title}"`,
+      statusAnnouncement: tStore().nodeCreated(newNode.title),
     }));
 
-    void upsertNodeLocal(newNode);
+    persistSafely(upsertNodeLocal(newNode), 'addNode');
     notifyDirty();
     return newNode;
   },
@@ -254,7 +287,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const now = Date.now();
     const newNode: NodeData = {
       id: createId('node'),
-      title: 'Nhánh con mới',
+      title: tStore().defaultChildTitle,
       description: '',
       color: parent.color,
       tags: [],
@@ -295,7 +328,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         syncStatus: 'dirty',
       };
       updatedGroups = state.groups.map((g) => (g.id === patchedGroup.id ? patchedGroup : g));
-      void upsertGroupLocal(patchedGroup);
+      persistSafely(upsertGroupLocal(patchedGroup), 'addChildNode-group');
     }
 
     set({
@@ -306,11 +339,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       selectedEdgeId: null,
       selectedGroupId: null,
       editingNodeId: newNode.id,
-      statusAnnouncement: `Đã thêm nhánh con cho "${parent.title}"`,
+      statusAnnouncement: tStore().childAdded(parent.title),
     });
 
-    void upsertNodeLocal(newNode);
-    void upsertEdgeLocal(newEdge);
+    persistSafely(upsertNodeLocal(newNode), 'addChildNode-node');
+    persistSafely(upsertEdgeLocal(newEdge), 'addChildNode-edge');
     notifyDirty();
     return newNode;
   },
@@ -333,7 +366,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         y: current.position2D.y + 115,
       },
       {
-        title: 'Ý tưởng ngang cấp',
+        title: tStore().defaultSiblingTitle,
         color: current.color,
         groupId: current.groupId ?? null,
       },
@@ -379,11 +412,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         changedGroups.push(nextGrp);
         return nextGrp;
       });
-      if (changedGroups.length > 0) void upsertGroupsLocal(changedGroups);
+      if (changedGroups.length > 0) persistSafely(upsertGroupsLocal(changedGroups), 'updateNode-groups');
     }
 
     set({ nodes: updatedNodes, groups: updatedGroups });
-    void upsertNodeLocal(updatedNode);
+    persistSafely(upsertNodeLocal(updatedNode), 'updateNode');
     notifyDirty();
   },
 
@@ -430,8 +463,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     set({ nodes: nextNodes, groups: nextGroups });
 
     if (persist) {
-      void upsertNodesLocal(changedNodes);
-      if (changedGroups.length > 0) void upsertGroupsLocal(changedGroups);
+      persistSafely(upsertNodesLocal(changedNodes), 'moveNodes-nodes');
+      if (changedGroups.length > 0) persistSafely(upsertGroupsLocal(changedGroups), 'moveNodes-groups');
       notifyDirty();
     }
   },
@@ -445,8 +478,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       nodesToSave.map((n) => n.groupId).filter((gid): gid is string => Boolean(gid)),
     );
     const groupsToSave = state.groups.filter((g) => groupIds.has(g.id));
-    void upsertNodesLocal(nodesToSave);
-    if (groupsToSave.length > 0) void upsertGroupsLocal(groupsToSave);
+    persistSafely(upsertNodesLocal(nodesToSave), 'commitNodePositions-nodes');
+    if (groupsToSave.length > 0) persistSafely(upsertGroupsLocal(groupsToSave), 'commitNodePositions-groups');
     notifyDirty();
   },
 
@@ -498,12 +531,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       selectedGroupId: null,
       editingNodeId: null,
       inspectorOpen: false,
-      statusAnnouncement: `Đã xóa ${deletedNodes.length} node`,
+      statusAnnouncement: tStore().nodesDeleted(deletedNodes.length),
     });
 
-    void upsertNodesLocal(deletedNodes);
-    void upsertEdgesLocal(deletedEdges);
-    void upsertGroupsLocal([...updatedGroups, ...deletedGroups]);
+    persistSafely(upsertNodesLocal(deletedNodes), 'deleteNodes-nodes');
+    persistSafely(upsertEdgesLocal(deletedEdges), 'deleteNodes-edges');
+    persistSafely(upsertGroupsLocal([...updatedGroups, ...deletedGroups]), 'deleteNodes-groups');
     notifyDirty();
   },
 
@@ -534,10 +567,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       selectedEdgeId: newEdge.id,
       selectedNodeIds: [],
       selectedGroupId: null,
-      statusAnnouncement: 'Đã tạo liên kết mới giữa hai node',
+      statusAnnouncement: tStore().edgeCreated,
     });
 
-    void upsertEdgeLocal(newEdge);
+    persistSafely(upsertEdgeLocal(newEdge), 'addEdge');
     notifyDirty();
     return newEdge;
   },
@@ -558,7 +591,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
     if (!updatedEdge) return;
     set({ edges: nextEdges });
-    void upsertEdgeLocal(updatedEdge);
+    persistSafely(upsertEdgeLocal(updatedEdge), 'updateEdge');
     notifyDirty();
   },
 
@@ -577,10 +610,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       edges: state.edges.filter((e) => e.id !== id),
       selectedEdgeId: state.selectedEdgeId === id ? null : state.selectedEdgeId,
       inspectorOpen: state.selectedEdgeId === id ? false : state.inspectorOpen,
-      statusAnnouncement: 'Đã cắt liên kết',
+      statusAnnouncement: tStore().edgeDeleted,
     }));
 
-    void upsertEdgeLocal(deleted);
+    persistSafely(upsertEdgeLocal(deleted), 'deleteEdge');
     notifyDirty();
   },
 
@@ -597,7 +630,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
     const draftGroup: GroupData = {
       id: createId('grp'),
-      name: name ?? `Nhóm ${state.groups.length + 1}`,
+      name: name ?? tStore().defaultGroupName(state.groups.length + 1),
       color: groupColor,
       collapsed: false,
       updatedAt: now,
@@ -610,6 +643,9 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       ...bounds,
     };
 
+    const previousGroupIds = new Set(
+      members.map((m) => m.groupId).filter((gid): gid is string => Boolean(gid)),
+    );
     const memberSet = new Set(uniqueIds);
     const changedNodes: NodeData[] = [];
     const nextNodes = state.nodes.map((node) => {
@@ -624,17 +660,46 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       return updated;
     });
 
+    // Recompute bounds or remove any old groups that became empty after reassigning members
+    const updatedOldGroups: GroupData[] = [];
+    const deletedOldGroups: GroupData[] = [];
+    const nextGroups: GroupData[] = [];
+
+    for (const grp of state.groups) {
+      if (!previousGroupIds.has(grp.id)) {
+        nextGroups.push(grp);
+        continue;
+      }
+      const remainingMembers = nextNodes.filter((n) => n.groupId === grp.id);
+      if (remainingMembers.length === 0) {
+        deletedOldGroups.push({ ...grp, updatedAt: now, syncStatus: 'deleted' });
+      } else {
+        const shrunk: GroupData = {
+          ...grp,
+          ...computeGroupBounds(grp, remainingMembers),
+          updatedAt: now,
+          syncStatus: 'dirty',
+        };
+        updatedOldGroups.push(shrunk);
+        nextGroups.push(shrunk);
+      }
+    }
+    nextGroups.push(newGroup);
+
     set({
       nodes: nextNodes,
-      groups: [...state.groups, newGroup],
+      groups: nextGroups,
       selectedNodeIds: [],
       selectedEdgeId: null,
       selectedGroupId: newGroup.id,
-      statusAnnouncement: `Đã gom ${members.length} node vào "${newGroup.name}"`,
+      statusAnnouncement: tStore().groupCreated(members.length, newGroup.name),
     });
 
-    void upsertGroupLocal(newGroup);
-    void upsertNodesLocal(changedNodes);
+    persistSafely(
+      upsertGroupsLocal([newGroup, ...updatedOldGroups, ...deletedOldGroups]),
+      'createGroupFromSelection-groups',
+    );
+    persistSafely(upsertNodesLocal(changedNodes), 'createGroupFromSelection-nodes');
     notifyDirty();
     return newGroup;
   },
@@ -655,7 +720,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
     if (!updatedGroup) return;
     set({ groups: nextGroups });
-    void upsertGroupLocal(updatedGroup);
+    persistSafely(upsertGroupLocal(updatedGroup), 'updateGroup');
     notifyDirty();
   },
 
@@ -698,8 +763,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     });
 
     if (persist) {
-      void upsertGroupLocal(updatedGroup);
-      void upsertNodesLocal(changedNodes);
+      persistSafely(upsertGroupLocal(updatedGroup), 'moveGroup-group');
+      persistSafely(upsertNodesLocal(changedNodes), 'moveGroup-nodes');
       notifyDirty();
     }
   },
@@ -709,8 +774,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const group = state.groups.find((g) => g.id === id);
     if (!group) return;
     const members = state.nodes.filter((n) => n.groupId === id);
-    void upsertGroupLocal(group);
-    if (members.length > 0) void upsertNodesLocal(members);
+    persistSafely(upsertGroupLocal(group), 'commitGroupMove-group');
+    if (members.length > 0) persistSafely(upsertNodesLocal(members), 'commitGroupMove-nodes');
     notifyDirty();
   },
 
@@ -735,11 +800,44 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     set({
       groups: state.groups.map((g) => (g.id === id ? updated : g)),
       statusAnnouncement: nextCollapsed
-        ? `Đã thu gọn nhóm "${group.name}"`
-        : `Đã mở rộng nhóm "${group.name}"`,
+        ? tStore().groupCollapsed(group.name)
+        : tStore().groupExpanded(group.name),
     });
 
-    void upsertGroupLocal(updated);
+    persistSafely(upsertGroupLocal(updated), 'toggleGroupCollapsed');
+    notifyDirty();
+  },
+
+  setAllGroupsCollapsed: (collapsed) => {
+    const state = get();
+    const toChange = state.groups.filter((g) => g.collapsed !== collapsed);
+    if (toChange.length === 0) return;
+
+    const now = Date.now();
+    const changedGroups: GroupData[] = [];
+    const nextGroups = state.groups.map((grp) => {
+      if (grp.collapsed === collapsed) return grp;
+      const members = state.nodes.filter((n) => n.groupId === grp.id);
+      const bounds = !collapsed ? computeGroupBounds(grp, members) : {};
+      const updated: GroupData = {
+        ...grp,
+        ...bounds,
+        collapsed,
+        updatedAt: now,
+        syncStatus: 'dirty',
+      };
+      changedGroups.push(updated);
+      return updated;
+    });
+
+    set({
+      groups: nextGroups,
+      statusAnnouncement: collapsed
+        ? tStore().groupAllCollapsed
+        : tStore().groupAllExpanded,
+    });
+
+    persistSafely(upsertGroupsLocal(changedGroups), 'setAllGroupsCollapsed');
     notifyDirty();
   },
 
@@ -773,11 +871,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       groups: state.groups.filter((g) => g.id !== id),
       selectedGroupId: state.selectedGroupId === id ? null : state.selectedGroupId,
       inspectorOpen: state.selectedGroupId === id ? false : state.inspectorOpen,
-      statusAnnouncement: `Đã bỏ nhóm "${group.name}"`,
+      statusAnnouncement: tStore().groupUngrouped(group.name),
     });
 
-    void upsertNodesLocal(changedNodes);
-    void upsertGroupLocal(deletedGroup);
+    persistSafely(upsertNodesLocal(changedNodes), 'ungroup-nodes');
+    persistSafely(upsertGroupLocal(deletedGroup), 'ungroup-group');
     notifyDirty();
   },
 
@@ -800,7 +898,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         selectedGroupId: null,
         inspectorOpen: false,
       });
-      void upsertGroupLocal(deletedGroup);
+      persistSafely(upsertGroupLocal(deletedGroup), 'deleteGroupAndMembers');
       notifyDirty();
     }
   },
@@ -838,11 +936,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       nodes: nextNodes,
       groups: nextGroups,
       fitViewTrigger: state.fitViewTrigger + 1,
-      statusAnnouncement: `Đã tự động sắp xếp sơ đồ (${direction === 'LR' ? 'Trái → Phải' : 'Trên → Dưới'})`,
+      statusAnnouncement: tStore().layoutApplied(direction),
     });
 
-    void upsertNodesLocal(nextNodes);
-    void upsertGroupsLocal(nextGroups);
+    persistSafely(upsertNodesLocal(nextNodes), 'applyAutoLayout-nodes');
+    persistSafely(upsertGroupsLocal(nextGroups), 'applyAutoLayout-groups');
     notifyDirty();
   },
 
@@ -886,7 +984,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         selectedGroupId: null,
         editingNodeId: null,
         fitViewTrigger: state.fitViewTrigger + 1,
-        statusAnnouncement: `Đã nhập ${nextNodes.length} node và thay thế sơ đồ hiện tại`,
+        statusAnnouncement: tStore().importedReplace(nextNodes.length),
       });
       notifyDirty();
       return;
@@ -945,7 +1043,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       edges: [...state.edges, ...mergedEdges],
       groups: [...state.groups, ...mergedGroups],
       fitViewTrigger: state.fitViewTrigger + 1,
-      statusAnnouncement: `Đã gộp thêm ${mergedNodes.length} node vào sơ đồ`,
+      statusAnnouncement: tStore().importedMerge(mergedNodes.length),
     });
     notifyDirty();
   },

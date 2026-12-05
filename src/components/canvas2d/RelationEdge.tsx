@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useId, useRef, useState } from 'react';
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -8,11 +8,18 @@ import {
   type EdgeProps,
 } from '@xyflow/react';
 import { X } from 'lucide-react';
+import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
+import type { EdgeCurveStyle } from '../../store/useSettingsStore';
 import type { EdgeData } from '../../types/graph';
 
 export interface RelationFlowEdgeData extends Record<string, unknown> {
   edge: EdgeData;
+  sourceColor: string;
+  targetColor: string;
+  curveStyle: EdgeCurveStyle;
+  isDimmed: boolean;
+  isHighlighted: boolean;
 }
 
 export type RelationFlowEdge = Edge<RelationFlowEdgeData, 'relationEdge'>;
@@ -31,6 +38,15 @@ function RelationEdgeComponent({
   markerStart,
 }: EdgeProps<RelationFlowEdge>): React.ReactElement {
   const edge = data?.edge;
+  const sourceColor = data?.sourceColor ?? '#38BDF8';
+  const targetColor = data?.targetColor ?? '#0EA5E9';
+  const curveStyle = data?.curveStyle ?? 'organic';
+  const isDimmed = Boolean(data?.isDimmed);
+  const isHighlighted = Boolean(data?.isHighlighted);
+
+  const t = useI18n();
+  const reactId = useId();
+  const gradId = `nv-grad-${reactId.replace(/[:]/g, '')}`;
   const updateEdge = useGraphStore((s) => s.updateEdge);
   const deleteEdge = useGraphStore((s) => s.deleteEdge);
   const selectEdge = useGraphStore((s) => s.selectEdge);
@@ -51,26 +67,33 @@ function RelationEdgeComponent({
   }, [editingLabel]);
 
   const isHierarchy = edge?.type === 'hierarchy';
-  const strokeColor = selected ? '#22C55E' : edge?.color || (isHierarchy ? '#38BDF8' : '#A855F7');
+  const solidStroke = selected
+    ? '#10B981'
+    : edge?.color || (isHierarchy ? targetColor : '#A855F7');
 
-  const [edgePath, labelX, labelY] = isHierarchy
-    ? getSmoothStepPath({
-        sourceX,
-        sourceY,
-        sourcePosition,
-        targetX,
-        targetY,
-        targetPosition,
-        borderRadius: 16,
-      })
-    : getBezierPath({
-        sourceX,
-        sourceY,
-        sourcePosition,
-        targetX,
-        targetY,
-        targetPosition,
-      });
+  const hasVectorSpan = Math.hypot(targetX - sourceX, targetY - sourceY) >= 1;
+  const useGradient = isHierarchy && !selected && !edge?.color && hasVectorSpan;
+
+  const [edgePath, labelX, labelY] =
+    isHierarchy && curveStyle === 'step'
+      ? getSmoothStepPath({
+          sourceX,
+          sourceY,
+          sourcePosition,
+          targetX,
+          targetY,
+          targetPosition,
+          borderRadius: 20,
+        })
+      : getBezierPath({
+          sourceX,
+          sourceY,
+          sourcePosition,
+          targetX,
+          targetY,
+          targetPosition,
+          curvature: isHierarchy ? 0.36 : 0.28,
+        });
 
   const commitLabel = () => {
     const trimmed = draftLabel.trim();
@@ -81,19 +104,50 @@ function RelationEdgeComponent({
   };
 
   const showPill = Boolean(edge?.label?.trim()) || selected || editingLabel;
+  const activeFlow = !isHierarchy && (selected || isHighlighted);
 
   return (
     <>
+      {useGradient && (
+        <defs>
+          <linearGradient
+            id={gradId}
+            gradientUnits="userSpaceOnUse"
+            x1={sourceX}
+            y1={sourceY}
+            x2={targetX}
+            y2={targetY}
+          >
+            <stop offset="0%" stopColor={sourceColor} />
+            <stop offset="100%" stopColor={targetColor} />
+          </linearGradient>
+        </defs>
+      )}
+
+      {(selected || isHighlighted) && !isDimmed && (
+        <path
+          d={edgePath}
+          fill="none"
+          stroke={solidStroke}
+          strokeWidth={8}
+          strokeOpacity={0.22}
+          strokeLinecap="round"
+        />
+      )}
+
       <BaseEdge
         id={id}
         path={edgePath}
         markerEnd={markerEnd}
         markerStart={markerStart}
+        className={activeFlow ? 'nv-edge-flow' : undefined}
         style={{
-          stroke: strokeColor,
-          strokeWidth: selected ? 2.6 : isHierarchy ? 2 : 1.8,
+          stroke: useGradient ? `url(#${gradId})` : solidStroke,
+          strokeWidth: selected ? 2.8 : isHighlighted ? 2.5 : isHierarchy ? 2.15 : 1.75,
           strokeDasharray: isHierarchy ? undefined : '6 4',
-          opacity: selected ? 1 : 0.88,
+          strokeLinecap: 'round',
+          opacity: isDimmed ? 0.18 : selected || isHighlighted ? 1 : 0.88,
+          transition: 'opacity 150ms ease, stroke-width 150ms ease',
         }}
       />
 
@@ -103,7 +157,8 @@ function RelationEdgeComponent({
             style={{
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
-              pointerEvents: 'all',
+              pointerEvents: isDimmed ? 'none' : 'all',
+              opacity: isDimmed ? 0.25 : 1,
             }}
             className="nodrag nopan flex items-center gap-1"
           >
@@ -112,7 +167,7 @@ function RelationEdgeComponent({
                 ref={inputRef}
                 type="text"
                 value={draftLabel}
-                placeholder="Tên liên kết..."
+                placeholder={t.edgeInspector.labelPlaceholder}
                 onChange={(e) => setDraftLabel(e.target.value)}
                 onBlur={commitLabel}
                 onKeyDown={(e) => {
@@ -123,7 +178,7 @@ function RelationEdgeComponent({
                     setEditingLabel(false);
                   }
                 }}
-                className="w-32 rounded-full border border-emerald-400 bg-slate-900 px-2.5 py-0.5 text-center text-[11px] font-medium text-slate-100 shadow-lg focus:outline-none"
+                className="w-36 rounded-full border border-emerald-500 bg-[var(--nv-surface)] px-2.5 py-0.5 text-center text-[11px] font-medium text-[var(--nv-text)] shadow-md focus:outline-none"
               />
             ) : (
               <button
@@ -133,11 +188,16 @@ function RelationEdgeComponent({
                   selectEdge(id, true);
                   setEditingLabel(true);
                 }}
-                title="Bấm để sửa nhãn mối quan hệ"
-                style={{ borderColor: selected ? '#22C55E' : `${strokeColor}77` }}
-                className="rounded-full border bg-[#0F172A]/95 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 shadow-md backdrop-blur-sm transition hover:border-sky-400 hover:text-white"
+                title={t.canvas2d.editEdgeLabelTooltip}
+                style={{ borderColor: selected ? '#10B981' : `${solidStroke}77` }}
+                className="inline-flex items-center gap-1.5 rounded-full border bg-[var(--nv-chrome)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--nv-text)] shadow-sm backdrop-blur-md transition hover:border-[var(--nv-accent)]"
               >
-                {edge?.label?.trim() ? edge.label : '+ Nhãn'}
+                <span
+                  aria-hidden="true"
+                  style={{ backgroundColor: solidStroke }}
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                />
+                {edge?.label?.trim() ? edge.label : t.canvas2d.addLabelPill}
               </button>
             )}
 
@@ -148,9 +208,9 @@ function RelationEdgeComponent({
                   e.stopPropagation();
                   deleteEdge(id);
                 }}
-                title="Tách rời liên kết (Delete)"
-                aria-label="Cắt liên kết"
-                className="flex h-5 w-5 items-center justify-center rounded-full border border-rose-500/70 bg-rose-950/90 text-rose-300 shadow-md transition hover:bg-rose-600 hover:text-white"
+                title={t.canvas2d.disconnectTooltip}
+                aria-label={t.canvas2d.disconnectAria}
+                className="flex h-5 w-5 items-center justify-center rounded-full border border-rose-500/70 bg-rose-500/15 text-rose-500 shadow-sm transition hover:bg-rose-600 hover:text-white"
               >
                 <X className="h-3 w-3" aria-hidden="true" />
               </button>

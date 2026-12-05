@@ -1,4 +1,10 @@
 import Dexie, { type Table } from 'dexie';
+import type {
+  ForumComment,
+  ForumPost,
+  LocalUserRecord,
+  SharedMindmapRecord,
+} from '../types/community';
 import type { EdgeData, GroupData, NodeData } from '../types/graph';
 
 interface MetaRecord {
@@ -11,6 +17,10 @@ class NexusMindDB extends Dexie {
   edges!: Table<EdgeData, string>;
   groups!: Table<GroupData, string>;
   meta!: Table<MetaRecord, string>;
+  users!: Table<LocalUserRecord, string>;
+  forumPosts!: Table<ForumPost, string>;
+  forumComments!: Table<ForumComment, string>;
+  sharedMindmaps!: Table<SharedMindmapRecord, string>;
 
   constructor() {
     super('nexus_mind_db');
@@ -19,6 +29,16 @@ class NexusMindDB extends Dexie {
       edges: 'id, sourceId, targetId, type, updatedAt, syncStatus',
       groups: 'id, updatedAt, syncStatus',
       meta: 'key',
+    });
+    this.version(2).stores({
+      nodes: 'id, groupId, updatedAt, syncStatus',
+      edges: 'id, sourceId, targetId, type, updatedAt, syncStatus',
+      groups: 'id, updatedAt, syncStatus',
+      meta: 'key',
+      users: 'id, &email, &handle',
+      forumPosts: 'id, authorId, category, createdAt, updatedAt',
+      forumComments: 'id, postId, authorId, createdAt',
+      sharedMindmaps: 'id, &shareCode, ownerId, recipientEmail, recipientHandle, createdAt',
     });
   }
 }
@@ -83,6 +103,21 @@ export async function upsertGroupsLocal(groups: GroupData[]): Promise<void> {
   await localDb.groups.bulkPut(groups);
 }
 
+export async function deleteNodesLocal(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await localDb.nodes.bulkDelete(ids);
+}
+
+export async function deleteEdgesLocal(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await localDb.edges.bulkDelete(ids);
+}
+
+export async function deleteGroupsLocal(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await localDb.groups.bulkDelete(ids);
+}
+
 export async function replaceAllLocal(
   nodes: NodeData[],
   edges: EdgeData[],
@@ -131,7 +166,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
   const nodes: NodeData[] = [
     {
       id: 'node-root',
-      title: 'Nexus Mind',
+      title: 'NodeVerse',
       description:
         '# Hệ thống Tư duy Đa chiều\n- **2D Mindmap** thao tác nhanh bằng phím tắt\n- **3D Graph** trực quan hóa mối quan hệ chéo\n- **Local-first** lưu ngay vào IndexedDB',
       color: '#22C55E',

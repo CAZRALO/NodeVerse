@@ -1,27 +1,55 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Box,
   Cloud,
   CloudOff,
   Download,
   HelpCircle,
+  Languages,
+  LogIn,
+  MessagesSquare,
+  Moon,
   Network,
   RefreshCw,
   Search,
+  Share2,
   SlidersHorizontal,
+  Sun,
   X,
 } from 'lucide-react';
+import { useI18n } from '../../i18n/translations';
+import { useAuthStore } from '../../store/useAuthStore';
+import { useCommunityStore } from '../../store/useCommunityStore';
 import { useGraphStore } from '../../store/useGraphStore';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import { useSyncStore } from '../../store/useSyncStore';
+import { DRIVE_PROVIDER_IDS } from '../../types/cloud';
 import { useMediaQuery } from '../../utils/useMediaQuery';
+import { NodeVerseLogo } from '../ui/NodeVerseLogo';
 
 interface TopBarProps {
   onOpenExport: () => void;
   onOpenSync: () => void;
   onOpenHelp: () => void;
+  onOpenShare: () => void;
+  onOpenAuth: () => void;
 }
 
-export function TopBar({ onOpenExport, onOpenSync, onOpenHelp }: TopBarProps): React.ReactElement {
+export function TopBar({
+  onOpenExport,
+  onOpenSync,
+  onOpenHelp,
+  onOpenShare,
+  onOpenAuth,
+}: TopBarProps): React.ReactElement {
+  const t = useI18n();
+  const locale = useSettingsStore((s) => s.locale);
+  const toggleLocale = useSettingsStore((s) => s.toggleLocale);
+  const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
+  const toggleTheme = useSettingsStore((s) => s.toggleTheme);
+  const user = useAuthStore((s) => s.user);
+  const receivedCount = useCommunityStore((s) => s.receivedShares.length);
+
   const viewMode = useGraphStore((s) => s.viewMode);
   const setViewMode = useGraphStore((s) => s.setViewMode);
   const searchQuery = useGraphStore((s) => s.searchQuery);
@@ -34,8 +62,12 @@ export function TopBar({ onOpenExport, onOpenSync, onOpenHelp }: TopBarProps): R
 
   const isOnline = useSyncStore((s) => s.isOnline);
   const syncState = useSyncStore((s) => s.syncState);
+  const userEmail = useSyncStore((s) => s.userEmail);
+  const drives = useSyncStore((s) => s.drives);
+  const driveStatuses = useSyncStore((s) => s.driveStatuses);
 
   const { isDesktop } = useMediaQuery();
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && searchQuery.trim()) {
@@ -43,7 +75,7 @@ export function TopBar({ onOpenExport, onOpenSync, onOpenHelp }: TopBarProps): R
       const hit = nodes.find(
         (n) =>
           n.title.toLowerCase().includes(q) ||
-          n.tags.some((t) => t.toLowerCase().includes(q)),
+          n.tags.some((tag) => tag.toLowerCase().includes(q)),
       );
       if (hit) {
         if (viewMode === '3d') {
@@ -55,163 +87,319 @@ export function TopBar({ onOpenExport, onOpenSync, onOpenHelp }: TopBarProps): R
     }
   };
 
+  const connectedDrives = DRIVE_PROVIDER_IDS.filter((id) => Boolean(drives[id].accessToken));
+  const totalConnected = connectedDrives.length + (userEmail ? 1 : 0);
+  const anySyncing =
+    syncState === 'syncing' ||
+    DRIVE_PROVIDER_IDS.some((id) => driveStatuses[id].syncState === 'syncing');
+  const anyError =
+    syncState === 'error' ||
+    DRIVE_PROVIDER_IDS.some((id) => driveStatuses[id].syncState === 'error');
+  const anySynced =
+    syncState === 'synced' ||
+    DRIVE_PROVIDER_IDS.some((id) => driveStatuses[id].syncState === 'synced');
+
   const syncLabel = !isOnline
-    ? 'Offline'
-    : syncState === 'syncing'
-      ? 'Đang đồng bộ'
-      : syncState === 'synced'
-        ? 'Đã đồng bộ'
-        : syncState === 'error'
-          ? 'Lỗi đồng bộ'
-          : 'Local-first';
+    ? t.topBar.syncOffline
+    : anySyncing
+      ? t.topBar.syncing
+      : anyError
+        ? t.topBar.syncError
+        : totalConnected > 1
+          ? t.topBar.syncCloudsCount(totalConnected)
+          : connectedDrives.length === 1
+            ? t.syncModal.providerNames[connectedDrives[0]]
+            : userEmail && anySynced
+              ? t.topBar.synced
+              : userEmail
+                ? t.syncModal.providerNames.supabase
+                : t.topBar.syncLocal;
+
+  const nextThemeLabel =
+    resolvedTheme === 'dark' ? t.topBar.switchToLight : t.topBar.switchToDark;
 
   return (
-    <header className="pt-safe z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-[#0F172A]/95 px-3 backdrop-blur-md lg:px-4">
-      {/* Brand */}
-      <div className="flex items-center gap-2.5">
-        <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 text-slate-950 shadow-lg shadow-emerald-500/20">
-          <Network className="h-4.5 w-4.5" aria-hidden="true" />
-        </div>
-        <div className="leading-tight">
-          <span className="font-mono-heading text-sm font-bold tracking-tight text-slate-100">
-            NEXUS MIND
-          </span>
-          <span className="hidden text-[10px] text-slate-400 sm:block">
-            2D Mindmap &amp; 3D Knowledge Graph
-          </span>
-        </div>
-      </div>
-
-      {/* 2D / 3D Switch */}
-      <div
-        role="group"
-        aria-label="Chuyển đổi chế độ xem 2D và 3D"
-        className="inline-flex rounded-xl border border-slate-700/90 bg-slate-900 p-0.5"
-      >
-        <button
-          type="button"
-          aria-pressed={viewMode === '2d'}
-          onClick={() => setViewMode('2d')}
-          className={`inline-flex items-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 ${
-            viewMode === '2d'
-              ? 'bg-sky-500 text-slate-950 shadow-sm'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <Network className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>2D View</span>
-        </button>
-        <button
-          type="button"
-          aria-pressed={viewMode === '3d'}
-          onClick={() => setViewMode('3d')}
-          className={`inline-flex items-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 ${
-            viewMode === '3d'
-              ? 'bg-emerald-500 text-slate-950 shadow-sm'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <Box className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>3D View</span>
-        </button>
-      </div>
-
-      {/* Right actions */}
-      <div className="flex items-center gap-1.5 sm:gap-2">
-        {/* Search */}
-        <div className="relative hidden md:block">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={handleSearchKeyDown}
-            placeholder="Tìm node / tag..."
-            aria-label="Tìm kiếm node hoặc tag"
-            className="h-8 w-44 rounded-xl border border-slate-700 bg-slate-900 pl-8 pr-7 text-xs text-slate-100 placeholder:text-slate-500 focus:w-56 focus:border-sky-400 focus:outline-none transition-[width]"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Xóa tìm kiếm"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-white"
-            >
-              <X className="h-3 w-3" aria-hidden="true" />
-            </button>
-          )}
+    <header className="pt-safe z-30 shrink-0 border-b border-[var(--nv-border)] bg-[var(--nv-chrome)] backdrop-blur-xl">
+      <div className="flex h-14 items-center justify-between gap-2 px-3 lg:px-4">
+        {/* Brand */}
+        <div className="flex items-center gap-2.5">
+          <NodeVerseLogo className="h-8 w-8" />
+          <div className="leading-tight">
+            <span className="font-mono-heading text-sm font-bold tracking-tight text-[var(--nv-text)]">
+              {t.app.name}
+            </span>
+            <span className="hidden text-[10px] text-[var(--nv-text-muted)] sm:block">
+              {t.app.subtitle}
+            </span>
+          </div>
         </div>
 
-        {/* Sync Status Button */}
-        <button
-          type="button"
-          onClick={onOpenSync}
-          title="Trạng thái đồng bộ Cloud"
-          aria-label={`Trạng thái đồng bộ: ${syncLabel}`}
-          className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition ${
-            !isOnline
-              ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-              : syncState === 'synced'
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                : syncState === 'error'
-                  ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
-                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
-          }`}
+        {/* 2D / 3D / Forum Switch */}
+        <div
+          role="group"
+          aria-label={t.topBar.viewSwitchAria}
+          className="inline-flex rounded-xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-0.5"
         >
-          {!isOnline ? (
-            <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : syncState === 'syncing' ? (
-            <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-400" aria-hidden="true" />
-          ) : (
-            <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          <span className="hidden sm:inline">{syncLabel}</span>
-        </button>
-
-        {/* Export / Import */}
-        <button
-          type="button"
-          onClick={onOpenExport}
-          title="Xuất / Nhập JSON"
-          aria-label="Xuất hoặc nhập tệp JSON"
-          className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
-        >
-          <Download className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="hidden lg:inline">JSON</span>
-        </button>
-
-        {/* Inspector drawer toggle for Tablet / Mobile */}
-        {!isDesktop && (
           <button
             type="button"
-            aria-pressed={inspectorOpen}
-            onClick={() => setInspectorOpen(!inspectorOpen)}
-            title="Bảng thuộc tính"
-            aria-label="Mở bảng thuộc tính"
-            className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2.5 text-xs font-medium transition ${
-              inspectorOpen
-                ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
-                : 'border-slate-700 bg-slate-900 text-slate-200'
+            aria-pressed={viewMode === '2d'}
+            onClick={() => setViewMode('2d')}
+            className={`inline-flex items-center gap-1.5 rounded-[10px] px-2 py-1.5 text-xs font-semibold transition sm:px-3 ${
+              viewMode === '2d'
+                ? 'bg-[var(--nv-surface)] text-[var(--nv-accent)] shadow-sm'
+                : 'text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]'
             }`}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+            <Network className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t.topBar.view2d}</span>
           </button>
-        )}
+          <button
+            type="button"
+            aria-pressed={viewMode === '3d'}
+            onClick={() => setViewMode('3d')}
+            className={`inline-flex items-center gap-1.5 rounded-[10px] px-2 py-1.5 text-xs font-semibold transition sm:px-3 ${
+              viewMode === '3d'
+                ? 'bg-[var(--nv-surface)] text-[var(--nv-emerald)] shadow-sm'
+                : 'text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]'
+            }`}
+          >
+            <Box className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t.topBar.view3d}</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={viewMode === 'forum'}
+            onClick={() => setViewMode('forum')}
+            className={`inline-flex items-center gap-1.5 rounded-[10px] px-2 py-1.5 text-xs font-semibold transition sm:px-3 ${
+              viewMode === 'forum'
+                ? 'bg-[var(--nv-surface)] text-[var(--nv-accent)] shadow-sm'
+                : 'text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]'
+            }`}
+          >
+            <MessagesSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden xs:inline sm:inline">{t.topBar.viewForum}</span>
+          </button>
+        </div>
 
-        {/* Help / Shortcuts */}
-        <button
-          type="button"
-          onClick={onOpenHelp}
-          title="Phím tắt & Hướng dẫn"
-          aria-label="Mở bảng phím tắt và hướng dẫn"
-          className="hidden h-8 w-8 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-300 transition hover:border-slate-500 hover:text-white sm:inline-flex"
-        >
-          <HelpCircle className="h-4 w-4" aria-hidden="true" />
-        </button>
+        {/* Right actions */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {/* Desktop Search */}
+          <div className="relative hidden md:block">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--nv-text-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
+              placeholder={t.topBar.searchPlaceholder}
+              aria-label={t.topBar.searchAria}
+              className="h-8 w-40 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] pl-8 pr-7 text-xs text-[var(--nv-text)] placeholder:text-[var(--nv-text-subtle)] transition-[width] focus:w-52 focus:border-[var(--nv-accent)] focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label={t.topBar.clearSearch}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          {/* Mobile Search Toggle */}
+          <button
+            type="button"
+            aria-pressed={mobileSearchOpen}
+            onClick={() => setMobileSearchOpen((v) => !v)}
+            title={t.topBar.openMobileSearch}
+            aria-label={t.topBar.openMobileSearch}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border transition md:hidden ${
+              mobileSearchOpen || searchQuery
+                ? 'border-sky-500/50 bg-sky-500/15 text-[var(--nv-accent)]'
+                : 'border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-text-muted)]'
+            }`}
+          >
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          {/* Language Switcher (VI / EN) */}
+          <button
+            type="button"
+            onClick={toggleLocale}
+            title={t.topBar.languageAria}
+            aria-label={t.topBar.languageAria}
+            className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2 text-[11px] font-semibold text-[var(--nv-text)] transition hover:border-[var(--nv-border-strong)] hover:bg-[var(--nv-hover)]"
+          >
+            <Languages className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
+            <span className="font-mono-heading uppercase">{locale}</span>
+          </button>
+
+          {/* Light / Dark Theme Toggle */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            title={nextThemeLabel}
+            aria-label={nextThemeLabel}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-text)] transition hover:border-[var(--nv-border-strong)] hover:bg-[var(--nv-hover)]"
+          >
+            {resolvedTheme === 'dark' ? (
+              <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />
+            ) : (
+              <Moon className="h-4 w-4 text-sky-600" aria-hidden="true" />
+            )}
+          </button>
+
+          {/* Sync Status Button */}
+          <button
+            type="button"
+            onClick={onOpenSync}
+            title={t.topBar.syncTooltip}
+            aria-label={`${t.topBar.syncAriaPrefix}: ${syncLabel}`}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition ${
+              !isOnline
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300'
+                : totalConnected > 0 && !anyError
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-[var(--nv-emerald)]'
+                  : anyError
+                    ? 'border-rose-500/40 bg-rose-500/10 text-[var(--nv-destructive)]'
+                    : 'border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-text-muted)] hover:border-[var(--nv-border-strong)] hover:text-[var(--nv-text)]'
+            }`}
+          >
+            {!isOnline ? (
+              <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : anySyncing ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--nv-accent)]" aria-hidden="true" />
+            ) : (
+              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span className="hidden lg:inline">{syncLabel}</span>
+          </button>
+
+          {/* Share Mindmap */}
+          <button
+            type="button"
+            onClick={onOpenShare}
+            title={t.topBar.shareTooltip}
+            aria-label={t.topBar.shareAria}
+            className="relative inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 text-xs font-medium text-[var(--nv-text)] transition hover:border-[var(--nv-border-strong)] hover:bg-[var(--nv-hover)]"
+          >
+            <Share2 className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
+            <span className="hidden xl:inline">{t.topBar.shareButton}</span>
+            {receivedCount > 0 && (
+              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[9px] font-bold text-white">
+                {receivedCount}
+              </span>
+            )}
+          </button>
+
+          {/* Account / Sign In Button */}
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            title={t.topBar.accountTooltip}
+            aria-label={t.topBar.accountAria}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition ${
+              user
+                ? 'border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-text)] hover:border-[var(--nv-border-strong)] hover:bg-[var(--nv-hover)]'
+                : 'border-sky-500/40 bg-sky-500/15 text-[var(--nv-accent)] hover:bg-sky-500/25'
+            }`}
+          >
+            {user ? (
+              <>
+                <span
+                  style={{ backgroundColor: user.avatarColor }}
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
+                >
+                  {user.displayName.slice(0, 2).toUpperCase()}
+                </span>
+                <span className="hidden max-w-[92px] truncate lg:inline">{user.displayName}</span>
+              </>
+            ) : (
+              <>
+                <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">{t.topBar.signInButton}</span>
+              </>
+            )}
+          </button>
+
+          {/* Export / Import */}
+          <button
+            type="button"
+            onClick={onOpenExport}
+            title={t.topBar.jsonTooltip}
+            aria-label={t.topBar.jsonAria}
+            className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 text-xs font-medium text-[var(--nv-text)] transition hover:border-[var(--nv-border-strong)] hover:bg-[var(--nv-hover)]"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden 2xl:inline">{t.topBar.jsonButton}</span>
+          </button>
+
+          {/* Inspector drawer toggle for Tablet / Mobile */}
+          {!isDesktop && viewMode !== 'forum' && (
+            <button
+              type="button"
+              aria-pressed={inspectorOpen}
+              onClick={() => setInspectorOpen(!inspectorOpen)}
+              title={t.topBar.inspectorTooltip}
+              aria-label={t.topBar.inspectorAria}
+              className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2.5 text-xs font-medium transition ${
+                inspectorOpen
+                  ? 'border-[var(--nv-pressed-border)] bg-[var(--nv-pressed-bg)] text-[var(--nv-pressed-text)]'
+                  : 'border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-text)]'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+
+          {/* Help / Shortcuts */}
+          <button
+            type="button"
+            onClick={onOpenHelp}
+            title={t.topBar.helpTooltip}
+            aria-label={t.topBar.helpAria}
+            className="hidden h-8 w-8 items-center justify-center rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-text-muted)] transition hover:border-[var(--nv-border-strong)] hover:text-[var(--nv-text)] sm:inline-flex"
+          >
+            <HelpCircle className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
+
+      {/* Expandable Mobile Search Bar */}
+      {mobileSearchOpen && (
+        <div className="border-t border-[var(--nv-border)] px-3 py-2 md:hidden">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--nv-text-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
+              placeholder={t.topBar.searchMobilePlaceholder}
+              aria-label={t.topBar.searchMobileAria}
+              className="h-9 w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] pl-8 pr-8 text-xs text-[var(--nv-text)] placeholder:text-[var(--nv-text-subtle)] focus:border-[var(--nv-accent)] focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label={t.topBar.clearSearch}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </header>
   );
 }

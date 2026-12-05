@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.nodeverse.nexusmind',
-  appName: 'Nexus Mind',
+  appName: 'NodeVerse',
   webDir: 'dist',
   backgroundColor: '#0B1120',
   android: {

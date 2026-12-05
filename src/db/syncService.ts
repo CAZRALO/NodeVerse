@@ -1,11 +1,17 @@
 import { createClient, type RealtimeChannel, type SupabaseClient, type User } from '@supabase/supabase-js';
 import {
+  deleteEdgesLocal,
+  deleteGroupsLocal,
+  deleteNodesLocal,
   loadAllLocalRecords,
   upsertEdgesLocal,
   upsertGroupsLocal,
   upsertNodesLocal,
 } from './localDb';
+import { getTranslations } from '../i18n/translations';
+import { useSettingsStore } from '../store/useSettingsStore';
 import type { EdgeData, GroupData, NodeData, SupabaseConfig } from '../types/graph';
+import { isValidSupabaseUrl, sanitizeCoordinate, sanitizeHexColor } from '../utils/validation';
 
 const CONFIG_STORAGE_KEY = 'nexus_mind_supabase_config';
 
@@ -18,8 +24,8 @@ export function getSavedSupabaseConfig(): SupabaseConfig {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SupabaseConfig>;
       return {
-        url: parsed.url || envUrl,
-        anonKey: parsed.anonKey || envKey,
+        url: typeof parsed.url === 'string' && parsed.url ? parsed.url : envUrl,
+        anonKey: typeof parsed.anonKey === 'string' && parsed.anonKey ? parsed.anonKey : envKey,
       };
     }
   } catch {
@@ -30,9 +36,16 @@ export function getSavedSupabaseConfig(): SupabaseConfig {
 }
 
 export function saveSupabaseConfig(cfg: SupabaseConfig): void {
+  const trimmedUrl = cfg.url.trim();
+  const trimmedKey = cfg.anonKey.trim();
+
+  if (trimmedUrl && !isValidSupabaseUrl(trimmedUrl)) {
+    throw new Error('Supabase URL phải dùng HTTPS (hoặc http://localhost khi phát triển).');
+  }
+
   localStorage.setItem(
     CONFIG_STORAGE_KEY,
-    JSON.stringify({ url: cfg.url.trim(), anonKey: cfg.anonKey.trim() }),
+    JSON.stringify({ url: trimmedUrl, anonKey: trimmedKey }),
   );
   resetSupabaseClient();
 }
@@ -47,16 +60,20 @@ export function resetSupabaseClient(): void {
 
 export function getSupabaseClient(): SupabaseClient | null {
   const cfg = getSavedSupabaseConfig();
-  if (!cfg.url || !cfg.anonKey) return null;
+  if (!cfg.url || !cfg.anonKey || !isValidSupabaseUrl(cfg.url)) return null;
   const sig = `${cfg.url}::${cfg.anonKey}`;
   if (!cachedClient || cachedSignature !== sig) {
-    cachedClient = createClient(cfg.url, cfg.anonKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-      },
-    });
-    cachedSignature = sig;
+    try {
+      cachedClient = createClient(cfg.url, cfg.anonKey, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+        },
+      });
+      cachedSignature = sig;
+    } catch {
+      return null;
+    }
   }
   return cachedClient;
 }
@@ -64,8 +81,13 @@ export function getSupabaseClient(): SupabaseClient | null {
 export async function getCurrentUser(): Promise<User | null> {
   const client = getSupabaseClient();
   if (!client) return null;
-  const { data } = await client.auth.getUser();
-  return data.user ?? null;
+  try {
+    const { data, error } = await client.auth.getUser();
+    if (error) return null;
+    return data.user ?? null;
+  } catch {
+    return null;
+  }
 }
 
 interface RemoteNodeRow {
@@ -110,12 +132,15 @@ interface RemoteGroupRow {
 function toNodeData(row: RemoteNodeRow): NodeData {
   return {
     id: row.id,
-    title: row.title,
+    title: row.title || 'Không tiêu đề',
     description: row.description ?? '',
-    color: row.color,
-    tags: Array.isArray(row.tags) ? row.tags : [],
+    color: sanitizeHexColor(row.color, '#38BDF8'),
+    tags: Array.isArray(row.tags) ? row.tags.filter((t) => typeof t === 'string') : [],
     groupId: row.group_id ?? null,
-    position2D: row.position_2d ?? { x: 100, y: 100 },
+    position2D: {
+      x: sanitizeCoordinate(row.position_2d?.x, 100),
+      y: sanitizeCoordinate(row.position_2d?.y, 100),
+    },
     createdAt: Number(row.created_at) || Date.now(),
     updatedAt: Number(row.updated_at) || Date.now(),
     syncStatus: row.deleted ? 'deleted' : 'synced',
@@ -130,7 +155,7 @@ function toEdgeData(row: RemoteEdgeRow): EdgeData {
     label: row.label ?? '',
     type: row.type === 'hierarchy' ? 'hierarchy' : 'relation',
     direction: row.direction ?? 'forward',
-    color: row.color ?? undefined,
+    color: row.color ? sanitizeHexColor(row.color, '#38BDF8') : undefined,
     updatedAt: Number(row.updated_at) || Date.now(),
     syncStatus: row.deleted ? 'deleted' : 'synced',
   };
@@ -139,13 +164,78 @@ function toEdgeData(row: RemoteEdgeRow): EdgeData {
 function toGroupData(row: RemoteGroupRow): GroupData {
   return {
     id: row.id,
-    name: row.name,
-    color: row.color,
+    name: row.name || 'Nhóm',
+    color: sanitizeHexColor(row.color, '#38BDF8'),
     collapsed: Boolean(row.collapsed),
-    position2D: row.position_2d ?? undefined,
-    dimensions2D: row.dimensions_2d ?? undefined,
+    position2D: row.position_2d
+      ? {
+          x: sanitizeCoordinate(row.position_2d.x, 100),
+          y: sanitizeCoordinate(row.position_2d.y, 100),
+        }
+      : undefined,
+    dimensions2D: row.dimensions_2d
+      ? {
+          width: Math.max(160, sanitizeCoordinate(row.dimensions_2d.width, 300)),
+          height: Math.max(100, sanitizeCoordinate(row.dimensions_2d.height, 200)),
+        }
+      : undefined,
     updatedAt: Number(row.updated_at) || Date.now(),
     syncStatus: row.deleted ? 'deleted' : 'synced',
+  };
+}
+
+/**
+ * Pure Last-Write-Wins merge that prunes confirmed deleted tombstones locally
+ * so they are never pushed repeatedly on future sync cycles.
+ */
+export function mergeRecordsLWW<
+  T extends { id: string; updatedAt: number; syncStatus?: 'synced' | 'dirty' | 'deleted' },
+>(
+  localArr: T[],
+  remoteArr: T[],
+): { winners: T[]; deleteIds: string[]; pulledCount: number; activeRecords: T[] } {
+  const map = new Map<string, T>();
+  const deleteIdSet = new Set<string>();
+
+  for (const item of localArr) {
+    if (item.syncStatus === 'deleted') {
+      // Local deletion was just pushed to remote; track for local pruning unless a newer remote write revives it
+      map.set(item.id, item);
+      deleteIdSet.add(item.id);
+    } else {
+      map.set(item.id, item.syncStatus === 'dirty' ? { ...item, syncStatus: 'synced' } : item);
+    }
+  }
+
+  let pulledCount = 0;
+  for (const r of remoteArr) {
+    const existing = map.get(r.id);
+    if (!existing || r.updatedAt > existing.updatedAt) {
+      pulledCount += 1;
+      if (r.syncStatus === 'deleted') {
+        map.delete(r.id);
+        deleteIdSet.add(r.id);
+      } else {
+        map.set(r.id, { ...r, syncStatus: 'synced' });
+        deleteIdSet.delete(r.id);
+      }
+    }
+  }
+
+  const winners: T[] = [];
+  for (const item of map.values()) {
+    if (item.syncStatus === 'deleted') {
+      deleteIdSet.add(item.id);
+    } else {
+      winners.push(item);
+    }
+  }
+
+  return {
+    winners,
+    deleteIds: Array.from(deleteIdSet),
+    pulledCount,
+    activeRecords: winners,
   };
 }
 
@@ -155,10 +245,10 @@ export async function performTwoWaySync(): Promise<{
   merged: { nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] };
 }> {
   const client = getSupabaseClient();
-  if (!client) throw new Error('Chưa cấu hình Supabase URL & Anon Key.');
+  if (!client) throw new Error(getTranslations(useSettingsStore.getState().locale).store.syncNeedConfig);
   const { data: authData, error: authErr } = await client.auth.getUser();
   if (authErr || !authData.user) {
-    throw new Error('Vui lòng đăng nhập để đồng bộ Cloud.');
+    throw new Error(getTranslations(useSettingsStore.getState().locale).store.syncNeedAuth);
   }
 
   const userId = authData.user.id;
@@ -236,46 +326,35 @@ export async function performTwoWaySync(): Promise<{
   if (resNodes.error) throw resNodes.error;
   if (resEdges.error) throw resEdges.error;
 
-  const mergeLWW = <T extends { id: string; updatedAt: number; syncStatus?: 'synced' | 'dirty' | 'deleted' }>(
-    localArr: T[],
-    remoteArr: T[],
-  ): { winners: T[]; pulledCount: number } => {
-    const map = new Map<string, T>();
-    for (const item of localArr) {
-      map.set(item.id, item.syncStatus === 'dirty' ? { ...item, syncStatus: 'synced' } : item);
-    }
-    let pulledCount = 0;
-    for (const r of remoteArr) {
-      const existing = map.get(r.id);
-      if (!existing || r.updatedAt > existing.updatedAt) {
-        map.set(r.id, r);
-        pulledCount += 1;
-      }
-    }
-    return { winners: Array.from(map.values()), pulledCount };
-  };
-
   const remoteGroups = ((resGroups.data ?? []) as RemoteGroupRow[]).map(toGroupData);
   const remoteNodes = ((resNodes.data ?? []) as RemoteNodeRow[]).map(toNodeData);
   const remoteEdges = ((resEdges.data ?? []) as RemoteEdgeRow[]).map(toEdgeData);
 
-  const mergedGroups = mergeLWW(local.groups, remoteGroups);
-  const mergedNodes = mergeLWW(local.nodes, remoteNodes);
-  const mergedEdges = mergeLWW(local.edges, remoteEdges);
+  const mergedGroups = mergeRecordsLWW(local.groups, remoteGroups);
+  const mergedNodes = mergeRecordsLWW(local.nodes, remoteNodes);
+  const mergedEdges = mergeRecordsLWW(local.edges, remoteEdges);
 
   await Promise.all([
     upsertGroupsLocal(mergedGroups.winners),
     upsertNodesLocal(mergedNodes.winners),
     upsertEdgesLocal(mergedEdges.winners),
+    deleteGroupsLocal(mergedGroups.deleteIds),
+    deleteNodesLocal(mergedNodes.deleteIds),
+    deleteEdgesLocal(mergedEdges.deleteIds),
   ]);
+
+  // Include deleted markers for remote deletions so useGraphStore removes them if active in memory
+  const remoteDeletedNodes = remoteNodes.filter((n) => n.syncStatus === 'deleted');
+  const remoteDeletedEdges = remoteEdges.filter((e) => e.syncStatus === 'deleted');
+  const remoteDeletedGroups = remoteGroups.filter((g) => g.syncStatus === 'deleted');
 
   return {
     pushed: dirtyGroups.length + dirtyNodes.length + dirtyEdges.length,
     pulled: mergedGroups.pulledCount + mergedNodes.pulledCount + mergedEdges.pulledCount,
     merged: {
-      groups: mergedGroups.winners,
-      nodes: mergedNodes.winners,
-      edges: mergedEdges.winners,
+      groups: [...mergedGroups.winners, ...remoteDeletedGroups],
+      nodes: [...mergedNodes.winners, ...remoteDeletedNodes],
+      edges: [...mergedEdges.winners, ...remoteDeletedEdges],
     },
   };
 }

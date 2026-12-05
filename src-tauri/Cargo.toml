@@ -1,7 +1,7 @@
 [package]
 name = "nexus-mind"
 version = "1.0.0"
-description = "Nexus Mind — 2D Mindmap & 3D Relationship Graph"
+description = "NodeVerse — 2D Mindmap & 3D Relationship Graph"
 authors = ["NodeVerse"]
 edition = "2021"
 

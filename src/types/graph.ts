@@ -1,4 +1,4 @@
-export type ViewMode = '2d' | '3d';
+export type ViewMode = '2d' | '3d' | 'forum';
 
 export interface NodeData {
   id: string;
@@ -44,7 +44,7 @@ export type LayoutDirection = 'LR' | 'TB';
 export interface GraphExportPayload {
   version: number;
   exportedAt: string;
-  app: 'nexus-mind';
+  app: 'nodeverse' | 'nexus-mind';
   nodes: NodeData[];
   edges: EdgeData[];
   groups: GroupData[];
@@ -68,7 +68,7 @@ export const NODE_COLOR_PALETTE = [
   '#EC4899', // Pink
 ] as const;
 
-export const DEFAULT_NODE_WIDTH = 216;
+export const DEFAULT_NODE_WIDTH = 224;
 export const DEFAULT_NODE_HEIGHT = 76;
-export const COLLAPSED_GROUP_WIDTH = 228;
+export const COLLAPSED_GROUP_WIDTH = 232;
 export const COLLAPSED_GROUP_HEIGHT = 86;
