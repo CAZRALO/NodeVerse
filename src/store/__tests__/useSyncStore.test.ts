@@ -133,4 +133,73 @@ describe('syncService & useSyncStore P0 fixes', () => {
       }),
     ).rejects.toThrow();
   });
+
+  it('Pull-before-Push LWW never overwrites newer remote records with stale offline dirty edits', async () => {
+    const { localDb } = await import('../../db/localDb');
+    const { performTwoWaySync } = await import('../../db/syncService');
+    const { useSyncStore } = await import('../useSyncStore');
+
+    await localDb.nodes.clear();
+    await localDb.edges.clear();
+    await localDb.groups.clear();
+    await localDb.boards.clear();
+
+    await localDb.nodes.put({
+      id: 'n-conflict',
+      boardId: 'board-default',
+      title: 'Stale Offline Title',
+      color: '#38BDF8',
+      tags: [],
+      groupId: null,
+      position2D: { x: 0, y: 0 },
+      createdAt: 50,
+      updatedAt: 100,
+      syncStatus: 'dirty',
+    });
+
+    await useSyncStore.getState().updateConfig({
+      url: 'https://demo.supabase.co',
+      anonKey: 'anon-key-123',
+    });
+
+    mockGetUser.mockResolvedValue({
+      data: { user: { id: 'user-lww', email: 'dev@example.com' } },
+      error: null,
+    });
+
+    const nodeUpsertMock = vi.fn().mockResolvedValue({ error: null });
+    mockFrom.mockImplementation((table: string) => ({
+      upsert: table === 'nexus_nodes' ? nodeUpsertMock : vi.fn().mockResolvedValue({ error: null }),
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockResolvedValue({
+          data:
+            table === 'nexus_nodes'
+              ? [
+                  {
+                    id: 'n-conflict',
+                    user_id: 'user-lww',
+                    board_id: 'board-default',
+                    title: 'Newer Remote Title',
+                    description: null,
+                    color: '#22C55E',
+                    tags: [],
+                    group_id: null,
+                    position_2d: { x: 10, y: 20 },
+                    created_at: 50,
+                    deleted: false,
+                    updated_at: 500,
+                  },
+                ]
+              : [],
+          error: null,
+        }),
+      }),
+    }));
+
+    const res = await performTwoWaySync();
+    expect(nodeUpsertMock).not.toHaveBeenCalled();
+    expect(res.pushed).toBe(0);
+    expect(res.pulled).toBe(1);
+    expect(res.merged.nodes.find((n) => n.id === 'n-conflict')?.title).toBe('Newer Remote Title');
+  });
 });

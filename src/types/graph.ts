@@ -1,12 +1,31 @@
 export type ViewMode = '2d' | '3d' | 'forum';
+export type NodeStatus = 'none' | 'todo' | 'in-progress' | 'done';
+
+export const DEFAULT_BOARD_ID = 'board-default';
+
+export interface BoardData {
+  id: string;
+  name: string;
+  description?: string;
+  color: string;
+  icon?: string;
+  createdAt: number;
+  updatedAt: number;
+  syncStatus?: 'synced' | 'dirty' | 'deleted';
+}
 
 export interface NodeData {
   id: string;
+  boardId?: string;
   title: string;
   description?: string;
   color: string;
   tags: string[];
   groupId?: string | null;
+  icon?: string;
+  status?: NodeStatus;
+  url?: string;
+  collapsed?: boolean;
   position2D: { x: number; y: number };
   createdAt: number;
   updatedAt: number;
@@ -18,6 +37,7 @@ export type EdgeDirection = 'none' | 'forward' | 'both';
 
 export interface EdgeData {
   id: string;
+  boardId?: string;
   sourceId: string;
   targetId: string;
   label?: string;
@@ -30,6 +50,7 @@ export interface EdgeData {
 
 export interface GroupData {
   id: string;
+  boardId?: string;
   name: string;
   color: string;
   collapsed: boolean;
@@ -45,6 +66,8 @@ export interface GraphExportPayload {
   version: number;
   exportedAt: string;
   app: 'nodeverse' | 'nexus-mind';
+  board?: Partial<BoardData>;
+  boards?: BoardData[];
   nodes: NodeData[];
   edges: EdgeData[];
   groups: GroupData[];

@@ -48,14 +48,26 @@ export function generateOAuthState(): string {
   return toBase64Url(bytes);
 }
 
+export function isNativeWebView(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as Record<string, unknown>;
+  return Boolean(win.__TAURI_INTERNALS__ || win.Capacitor);
+}
+
 export function getOAuthRedirectUri(): string {
   if (typeof window === 'undefined') return 'http://localhost:5173/';
   return `${window.location.origin}${window.location.pathname}`;
 }
 
 export function savePendingOAuthSession(session: PendingOAuthSession): void {
+  const payload = JSON.stringify(session);
   try {
-    sessionStorage.setItem(OAUTH_PENDING_KEY, JSON.stringify(session));
+    sessionStorage.setItem(OAUTH_PENDING_KEY, payload);
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    localStorage.setItem(OAUTH_PENDING_KEY, payload);
   } catch {
     // ignore storage errors
   }
@@ -63,7 +75,7 @@ export function savePendingOAuthSession(session: PendingOAuthSession): void {
 
 export function readPendingOAuthSession(): PendingOAuthSession | null {
   try {
-    const raw = sessionStorage.getItem(OAUTH_PENDING_KEY);
+    const raw = sessionStorage.getItem(OAUTH_PENDING_KEY) ?? localStorage.getItem(OAUTH_PENDING_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PendingOAuthSession>;
     if (!parsed.provider || !parsed.state || !parsed.codeVerifier || !parsed.clientId) {
@@ -78,6 +90,11 @@ export function readPendingOAuthSession(): PendingOAuthSession | null {
 export function clearPendingOAuthSession(): void {
   try {
     sessionStorage.removeItem(OAUTH_PENDING_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.removeItem(OAUTH_PENDING_KEY);
   } catch {
     // ignore
   }
@@ -181,7 +198,16 @@ export function openOAuthPopup(
     );
 
     if (!popup) {
-      reject(new Error('Trình duyệt đã chặn cửa sổ đăng nhập OAuth. Vui lòng cho phép popup.'));
+      if (isNativeWebView()) {
+        // Native WebViews (Tauri / Capacitor) block window.open popups: fall back to full-page redirect
+        window.location.assign(authUrl);
+        return;
+      }
+      reject(
+        new Error(
+          'Trình duyệt đã chặn cửa sổ đăng nhập OAuth. Vui lòng cho phép popup hoặc sử dụng chế độ Access Token trực tiếp.',
+        ),
+      );
       return;
     }
 

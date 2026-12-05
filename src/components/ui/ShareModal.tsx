@@ -478,7 +478,7 @@ export function ShareModal({
                         <button
                           type="button"
                           onClick={() => {
-                            void openShareRecord(item, 'replace', '2d');
+                            void openShareRecord(item, 'new-board', '2d');
                             onClose();
                           }}
                           className="rounded-xl bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-600"

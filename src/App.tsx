@@ -1,20 +1,15 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { AlertTriangle, X } from 'lucide-react';
 import { Canvas2D } from './components/canvas2d/Canvas2D';
-import { ForumView } from './components/forum/ForumView';
 import { DesktopSidebar } from './components/layout/DesktopSidebar';
 import { MobileBottomBar } from './components/layout/MobileBottomBar';
 import { TabletFloatingBar } from './components/layout/TabletFloatingBar';
 import { TopBar } from './components/layout/TopBar';
-import { AuthModal } from './components/ui/AuthModal';
+import type { AiModalTab } from './components/ui/AiAssistantModal';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
-import { ExportImportModal } from './components/ui/ExportImportModal';
 import { IncomingShareModal } from './components/ui/IncomingShareModal';
 import { InspectorPanel } from './components/ui/InspectorPanel';
-import { ShareModal } from './components/ui/ShareModal';
-import { ShortcutsModal } from './components/ui/ShortcutsModal';
-import { SyncModal } from './components/ui/SyncModal';
 import { useI18n } from './i18n/translations';
 import { useAuthStore } from './store/useAuthStore';
 import { useCommunityStore } from './store/useCommunityStore';
@@ -24,6 +19,30 @@ import { useSyncStore } from './store/useSyncStore';
 
 const Canvas3D = lazy(() =>
   import('./components/canvas3d/Canvas3D').then((m) => ({ default: m.Canvas3D })),
+);
+const ForumView = lazy(() =>
+  import('./components/forum/ForumView').then((m) => ({ default: m.ForumView })),
+);
+const ExportImportModal = lazy(() =>
+  import('./components/ui/ExportImportModal').then((m) => ({ default: m.ExportImportModal })),
+);
+const SyncModal = lazy(() =>
+  import('./components/ui/SyncModal').then((m) => ({ default: m.SyncModal })),
+);
+const ShortcutsModal = lazy(() =>
+  import('./components/ui/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal })),
+);
+const AuthModal = lazy(() =>
+  import('./components/ui/AuthModal').then((m) => ({ default: m.AuthModal })),
+);
+const ShareModal = lazy(() =>
+  import('./components/ui/ShareModal').then((m) => ({ default: m.ShareModal })),
+);
+const AiAssistantModal = lazy(() =>
+  import('./components/ui/AiAssistantModal').then((m) => ({ default: m.AiAssistantModal })),
+);
+const CommandPalette = lazy(() =>
+  import('./components/ui/CommandPalette').then((m) => ({ default: m.CommandPalette })),
 );
 
 export function App(): React.ReactElement {
@@ -49,7 +68,17 @@ export function App(): React.ReactElement {
   const [helpOpen, setHelpOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiTab, setAiTab] = useState<AiModalTab>('generate');
+  const [aiTargetNodeId, setAiTargetNodeId] = useState<string | null>(null);
   const [publishPromptTick, setPublishPromptTick] = useState(0);
+
+  const openAiAssistant = useCallback((tab: AiModalTab = 'generate', nodeId?: string | null) => {
+    setAiTab(tab);
+    setAiTargetNodeId(nodeId ?? null);
+    setAiOpen(true);
+  }, []);
 
   useEffect(() => {
     initSettings();
@@ -69,6 +98,26 @@ export function App(): React.ReactElement {
     void initCommunity(user);
   }, [authInitialized, user, initCommunity]);
 
+  // Global Ctrl/Cmd+K for Command Palette and custom 'nv-open-ai' event from NodeInspector
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    const onOpenAiEvt = (e: Event) => {
+      const detail = (e as CustomEvent<{ tab?: AiModalTab; nodeId?: string }>).detail;
+      openAiAssistant(detail?.tab ?? 'generate', detail?.nodeId ?? null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('nv-open-ai', onOpenAiEvt);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('nv-open-ai', onOpenAiEvt);
+    };
+  }, [openAiAssistant]);
+
   const isForum = viewMode === 'forum';
 
   return (
@@ -80,6 +129,8 @@ export function App(): React.ReactElement {
           onOpenHelp={() => setHelpOpen(true)}
           onOpenShare={() => setShareOpen(true)}
           onOpenAuth={() => setAuthOpen(true)}
+          onOpenAi={() => openAiAssistant('generate')}
+          onOpenCommandPalette={() => setPaletteOpen(true)}
         />
 
         {dbError && (
@@ -107,6 +158,7 @@ export function App(): React.ReactElement {
             <DesktopSidebar
               onOpenExport={() => setExportOpen(true)}
               onOpenSync={() => setSyncOpen(true)}
+              onOpenAi={() => openAiAssistant('generate')}
             />
           )}
 
@@ -116,10 +168,18 @@ export function App(): React.ReactElement {
                 {t.app.loadingDb}
               </div>
             ) : isForum ? (
-              <ForumView
-                onOpenAuth={() => setAuthOpen(true)}
-                publishPromptTick={publishPromptTick}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex h-full w-full items-center justify-center bg-[var(--nv-canvas)] text-sm text-[var(--nv-text-muted)]">
+                    {t.app.loadingDb}
+                  </div>
+                }
+              >
+                <ForumView
+                  onOpenAuth={() => setAuthOpen(true)}
+                  publishPromptTick={publishPromptTick}
+                />
+              </Suspense>
             ) : (
               <ErrorBoundary
                 fallbackTitle={
@@ -128,7 +188,7 @@ export function App(): React.ReactElement {
                 onResetTo2D={viewMode === '3d' ? () => setViewMode('2d') : undefined}
               >
                 {viewMode === '2d' ? (
-                  <Canvas2D />
+                  <Canvas2D onOpenAiExpand={(nodeId) => openAiAssistant('expand', nodeId)} />
                 ) : (
                   <Suspense
                     fallback={
@@ -143,7 +203,7 @@ export function App(): React.ReactElement {
               </ErrorBoundary>
             )}
 
-            {!isForum && <TabletFloatingBar />}
+            {!isForum && <TabletFloatingBar onOpenAi={() => openAiAssistant('generate')} />}
           </main>
 
           {!isForum && <InspectorPanel />}
@@ -156,23 +216,49 @@ export function App(): React.ReactElement {
           {statusAnnouncement}
         </p>
 
-        <ExportImportModal open={exportOpen} onClose={() => setExportOpen(false)} />
-        <SyncModal open={syncOpen} onClose={() => setSyncOpen(false)} />
-        <ShortcutsModal open={helpOpen} onClose={() => setHelpOpen(false)} />
-        <AuthModal
-          open={authOpen}
-          onClose={() => setAuthOpen(false)}
-          onOpenSync={() => setSyncOpen(true)}
-        />
-        <ShareModal
-          open={shareOpen}
-          onClose={() => setShareOpen(false)}
-          onOpenAuth={() => setAuthOpen(true)}
-          onPublishToForum={() => {
-            setViewMode('forum');
-            setPublishPromptTick((v) => v + 1);
-          }}
-        />
+        <Suspense fallback={null}>
+          {exportOpen && (
+            <ExportImportModal open={exportOpen} onClose={() => setExportOpen(false)} />
+          )}
+          {syncOpen && <SyncModal open={syncOpen} onClose={() => setSyncOpen(false)} />}
+          {helpOpen && <ShortcutsModal open={helpOpen} onClose={() => setHelpOpen(false)} />}
+          {authOpen && (
+            <AuthModal
+              open={authOpen}
+              onClose={() => setAuthOpen(false)}
+              onOpenSync={() => setSyncOpen(true)}
+            />
+          )}
+          {shareOpen && (
+            <ShareModal
+              open={shareOpen}
+              onClose={() => setShareOpen(false)}
+              onOpenAuth={() => setAuthOpen(true)}
+              onPublishToForum={() => {
+                setViewMode('forum');
+                setPublishPromptTick((v) => v + 1);
+              }}
+            />
+          )}
+          {aiOpen && (
+            <AiAssistantModal
+              open={aiOpen}
+              onClose={() => setAiOpen(false)}
+              initialTab={aiTab}
+              targetNodeId={aiTargetNodeId}
+            />
+          )}
+          {paletteOpen && (
+            <CommandPalette
+              open={paletteOpen}
+              onClose={() => setPaletteOpen(false)}
+              onOpenAi={() => openAiAssistant('generate')}
+              onOpenExport={() => setExportOpen(true)}
+              onOpenShare={() => setShareOpen(true)}
+              onOpenSync={() => setSyncOpen(true)}
+            />
+          )}
+        </Suspense>
         <IncomingShareModal />
       </div>
     </ReactFlowProvider>

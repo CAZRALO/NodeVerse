@@ -299,10 +299,13 @@ export async function toggleLikeForumPost(
   const client = getSupabaseClient();
   if (client) {
     try {
-      await client
-        .from('nv_forum_posts')
-        .update({ likes: nextLikes, updated_at: updated.updatedAt })
-        .eq('id', postId);
+      const rpcRes = await client.rpc('nv_toggle_post_like', { p_post_id: postId });
+      if (rpcRes.error) {
+        await client
+          .from('nv_forum_posts')
+          .update({ likes: nextLikes, updated_at: updated.updatedAt })
+          .eq('id', postId);
+      }
     } catch {
       // ignore remote error
     }
@@ -325,10 +328,13 @@ export async function incrementPostCloneCount(postId: string): Promise<ForumPost
   const client = getSupabaseClient();
   if (client) {
     try {
-      await client
-        .from('nv_forum_posts')
-        .update({ clone_count: updated.cloneCount, updated_at: updated.updatedAt })
-        .eq('id', postId);
+      const rpcRes = await client.rpc('nv_increment_post_clone', { p_post_id: postId });
+      if (rpcRes.error) {
+        await client
+          .from('nv_forum_posts')
+          .update({ clone_count: updated.cloneCount, updated_at: updated.updatedAt })
+          .eq('id', postId);
+      }
     } catch {
       // ignore remote error
     }
@@ -549,6 +555,13 @@ export async function lookupShareByCode(code: string): Promise<SharedMindmapReco
   const client = getSupabaseClient();
   if (client) {
     try {
+      const rpcRes = await client.rpc('nv_lookup_share_by_code', { p_code: cleanCode });
+      if (!rpcRes.error && Array.isArray(rpcRes.data) && rpcRes.data[0]) {
+        const mapped = fromRemoteShare(rpcRes.data[0] as RemoteShareRow);
+        await localDb.sharedMindmaps.put(mapped);
+        return mapped;
+      }
+
       const { data } = await client
         .from('nv_shared_mindmaps')
         .select('*')

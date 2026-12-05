@@ -1,19 +1,30 @@
 import { createClient, type RealtimeChannel, type SupabaseClient, type User } from '@supabase/supabase-js';
+import { getTranslations } from '../i18n/translations';
+import { useSettingsStore } from '../store/useSettingsStore';
 import {
+  DEFAULT_BOARD_ID,
+  type BoardData,
+  type EdgeData,
+  type GroupData,
+  type NodeData,
+  type NodeStatus,
+  type SupabaseConfig,
+} from '../types/graph';
+import { isValidSupabaseUrl, sanitizeCoordinate, sanitizeHexColor } from '../utils/validation';
+import {
+  deleteBoardsLocal,
   deleteEdgesLocal,
   deleteGroupsLocal,
   deleteNodesLocal,
   loadAllLocalRecords,
+  upsertBoardsLocal,
   upsertEdgesLocal,
   upsertGroupsLocal,
   upsertNodesLocal,
 } from './localDb';
-import { getTranslations } from '../i18n/translations';
-import { useSettingsStore } from '../store/useSettingsStore';
-import type { EdgeData, GroupData, NodeData, SupabaseConfig } from '../types/graph';
-import { isValidSupabaseUrl, sanitizeCoordinate, sanitizeHexColor } from '../utils/validation';
 
 const CONFIG_STORAGE_KEY = 'nexus_mind_supabase_config';
+const SYNC_CURSOR_PREFIX = 'nodeverse_sync_cursor_';
 
 export function getSavedSupabaseConfig(): SupabaseConfig {
   const envUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? '';
@@ -90,14 +101,31 @@ export async function getCurrentUser(): Promise<User | null> {
   }
 }
 
+interface RemoteBoardRow {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string | null;
+  color: string;
+  icon: string | null;
+  created_at: number;
+  deleted: boolean;
+  updated_at: number;
+}
+
 interface RemoteNodeRow {
   id: string;
   user_id: string;
+  board_id?: string | null;
   title: string;
   description: string | null;
   color: string;
   tags: string[] | null;
   group_id: string | null;
+  icon?: string | null;
+  status?: NodeStatus | null;
+  url?: string | null;
+  collapsed?: boolean | null;
   position_2d: { x: number; y: number };
   created_at: number;
   deleted: boolean;
@@ -107,6 +135,7 @@ interface RemoteNodeRow {
 interface RemoteEdgeRow {
   id: string;
   user_id: string;
+  board_id?: string | null;
   source_id: string;
   target_id: string;
   label: string | null;
@@ -120,6 +149,7 @@ interface RemoteEdgeRow {
 interface RemoteGroupRow {
   id: string;
   user_id: string;
+  board_id?: string | null;
   name: string;
   color: string;
   collapsed: boolean;
@@ -129,14 +159,32 @@ interface RemoteGroupRow {
   updated_at: number;
 }
 
+function toBoardData(row: RemoteBoardRow): BoardData {
+  return {
+    id: row.id,
+    name: row.name || 'Workspace',
+    description: row.description ?? '',
+    color: sanitizeHexColor(row.color, '#38BDF8'),
+    icon: row.icon ?? undefined,
+    createdAt: Number(row.created_at) || Date.now(),
+    updatedAt: Number(row.updated_at) || Date.now(),
+    syncStatus: row.deleted ? 'deleted' : 'synced',
+  };
+}
+
 function toNodeData(row: RemoteNodeRow): NodeData {
   return {
     id: row.id,
+    boardId: row.board_id || DEFAULT_BOARD_ID,
     title: row.title || 'Không tiêu đề',
     description: row.description ?? '',
     color: sanitizeHexColor(row.color, '#38BDF8'),
     tags: Array.isArray(row.tags) ? row.tags.filter((t) => typeof t === 'string') : [],
     groupId: row.group_id ?? null,
+    icon: row.icon ?? undefined,
+    status: row.status ?? undefined,
+    url: row.url ?? undefined,
+    collapsed: Boolean(row.collapsed),
     position2D: {
       x: sanitizeCoordinate(row.position_2d?.x, 100),
       y: sanitizeCoordinate(row.position_2d?.y, 100),
@@ -150,6 +198,7 @@ function toNodeData(row: RemoteNodeRow): NodeData {
 function toEdgeData(row: RemoteEdgeRow): EdgeData {
   return {
     id: row.id,
+    boardId: row.board_id || DEFAULT_BOARD_ID,
     sourceId: row.source_id,
     targetId: row.target_id,
     label: row.label ?? '',
@@ -164,6 +213,7 @@ function toEdgeData(row: RemoteEdgeRow): EdgeData {
 function toGroupData(row: RemoteGroupRow): GroupData {
   return {
     id: row.id,
+    boardId: row.board_id || DEFAULT_BOARD_ID,
     name: row.name || 'Nhóm',
     color: sanitizeHexColor(row.color, '#38BDF8'),
     collapsed: Boolean(row.collapsed),
@@ -186,20 +236,35 @@ function toGroupData(row: RemoteGroupRow): GroupData {
 
 /**
  * Pure Last-Write-Wins merge that prunes confirmed deleted tombstones locally
- * so they are never pushed repeatedly on future sync cycles.
+ * and computes exact local records that are strictly newer than remote (recordsToPush)
+ * so stale offline writes never overwrite newer remote state.
  */
 export function mergeRecordsLWW<
   T extends { id: string; updatedAt: number; syncStatus?: 'synced' | 'dirty' | 'deleted' },
 >(
   localArr: T[],
   remoteArr: T[],
-): { winners: T[]; deleteIds: string[]; pulledCount: number; activeRecords: T[] } {
+): {
+  winners: T[];
+  deleteIds: string[];
+  pulledCount: number;
+  activeRecords: T[];
+  recordsToPush: T[];
+} {
+  const remoteMap = new Map<string, T>(remoteArr.map((r) => [r.id, r]));
   const map = new Map<string, T>();
   const deleteIdSet = new Set<string>();
+  const recordsToPush: T[] = [];
 
   for (const item of localArr) {
+    const remote = remoteMap.get(item.id);
+    if (item.syncStatus === 'dirty' || item.syncStatus === 'deleted') {
+      if (!remote || item.updatedAt > remote.updatedAt) {
+        recordsToPush.push(item);
+      }
+    }
+
     if (item.syncStatus === 'deleted') {
-      // Local deletion was just pushed to remote; track for local pruning unless a newer remote write revives it
       map.set(item.id, item);
       deleteIdSet.add(item.id);
     } else {
@@ -236,13 +301,48 @@ export function mergeRecordsLWW<
     deleteIds: Array.from(deleteIdSet),
     pulledCount,
     activeRecords: winners,
+    recordsToPush,
   };
+}
+
+function readSyncCursor(userId: string): number {
+  try {
+    const raw = localStorage.getItem(`${SYNC_CURSOR_PREFIX}${userId}`);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeSyncCursor(userId: string, cursor: number): void {
+  try {
+    localStorage.setItem(`${SYNC_CURSOR_PREFIX}${userId}`, String(cursor));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function selectTableForUser(
+  client: SupabaseClient,
+  table: string,
+  userId: string,
+  cursor: number,
+): Promise<{ data: unknown[] | null; error: { message?: string } | null }> {
+  const baseQuery = client.from(table).select('*').eq('user_id', userId) as unknown as {
+    gt?: (col: string, val: number) => Promise<{ data: unknown[] | null; error: { message?: string } | null }>;
+  } & Promise<{ data: unknown[] | null; error: { message?: string } | null }>;
+
+  if (cursor > 0 && typeof baseQuery.gt === 'function') {
+    return baseQuery.gt('updated_at', cursor);
+  }
+  return baseQuery;
 }
 
 export async function performTwoWaySync(): Promise<{
   pushed: number;
   pulled: number;
-  merged: { nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] };
+  merged: { boards: BoardData[]; nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] };
 }> {
   const client = getSupabaseClient();
   if (!client) throw new Error(getTranslations(useSettingsStore.getState().locale).store.syncNeedConfig);
@@ -252,17 +352,65 @@ export async function performTwoWaySync(): Promise<{
   }
 
   const userId = authData.user.id;
+  const cursor = readSyncCursor(userId);
   const local = await loadAllLocalRecords();
 
-  const dirtyGroups = local.groups.filter((g) => g.syncStatus !== 'synced');
-  const dirtyNodes = local.nodes.filter((n) => n.syncStatus !== 'synced');
-  const dirtyEdges = local.edges.filter((e) => e.syncStatus !== 'synced');
+  // 1. PULL FIRST (Pull-Merge-Push ensures stale offline writes never overwrite newer remote state)
+  const [resGroups, resNodes, resEdges, resBoards] = await Promise.all([
+    selectTableForUser(client, 'nexus_groups', userId, cursor),
+    selectTableForUser(client, 'nexus_nodes', userId, cursor),
+    selectTableForUser(client, 'nexus_edges', userId, cursor),
+    selectTableForUser(client, 'nexus_boards', userId, cursor).catch(() => ({
+      data: null,
+      error: null,
+    })),
+  ]);
 
-  if (dirtyGroups.length > 0) {
+  if (resGroups.error) throw resGroups.error;
+  if (resNodes.error) throw resNodes.error;
+  if (resEdges.error) throw resEdges.error;
+
+  const remoteBoards = Array.isArray(resBoards.data)
+    ? (resBoards.data as RemoteBoardRow[]).map(toBoardData)
+    : [];
+  const remoteGroups = ((resGroups.data ?? []) as RemoteGroupRow[]).map(toGroupData);
+  const remoteNodes = ((resNodes.data ?? []) as RemoteNodeRow[]).map(toNodeData);
+  const remoteEdges = ((resEdges.data ?? []) as RemoteEdgeRow[]).map(toEdgeData);
+
+  // 2. MERGE WITH LWW
+  const mergedBoards = mergeRecordsLWW(local.boards, remoteBoards);
+  const mergedGroups = mergeRecordsLWW(local.groups, remoteGroups);
+  const mergedNodes = mergeRecordsLWW(local.nodes, remoteNodes);
+  const mergedEdges = mergeRecordsLWW(local.edges, remoteEdges);
+
+  // 3. PUSH ONLY RECORDS THAT ARE STRICTLY NEWER THAN REMOTE
+  if (mergedBoards.recordsToPush.length > 0 && !resBoards.error) {
+    try {
+      await client.from('nexus_boards').upsert(
+        mergedBoards.recordsToPush.map((b) => ({
+          id: b.id,
+          user_id: userId,
+          name: b.name,
+          description: b.description ?? '',
+          color: b.color,
+          icon: b.icon ?? null,
+          created_at: b.createdAt,
+          deleted: b.syncStatus === 'deleted',
+          updated_at: b.updatedAt,
+        })),
+        { onConflict: 'user_id,id' },
+      );
+    } catch {
+      // ignore if nexus_boards hasn't been created yet on legacy DB
+    }
+  }
+
+  if (mergedGroups.recordsToPush.length > 0) {
     const { error } = await client.from('nexus_groups').upsert(
-      dirtyGroups.map((g) => ({
+      mergedGroups.recordsToPush.map((g) => ({
         id: g.id,
         user_id: userId,
+        board_id: g.boardId ?? DEFAULT_BOARD_ID,
         name: g.name,
         color: g.color,
         collapsed: g.collapsed,
@@ -276,16 +424,21 @@ export async function performTwoWaySync(): Promise<{
     if (error) throw error;
   }
 
-  if (dirtyNodes.length > 0) {
+  if (mergedNodes.recordsToPush.length > 0) {
     const { error } = await client.from('nexus_nodes').upsert(
-      dirtyNodes.map((n) => ({
+      mergedNodes.recordsToPush.map((n) => ({
         id: n.id,
         user_id: userId,
+        board_id: n.boardId ?? DEFAULT_BOARD_ID,
         title: n.title,
         description: n.description ?? null,
         color: n.color,
         tags: n.tags,
         group_id: n.groupId ?? null,
+        icon: n.icon ?? null,
+        status: n.status ?? null,
+        url: n.url ?? null,
+        collapsed: Boolean(n.collapsed),
         position_2d: n.position2D,
         created_at: n.createdAt,
         deleted: n.syncStatus === 'deleted',
@@ -296,11 +449,12 @@ export async function performTwoWaySync(): Promise<{
     if (error) throw error;
   }
 
-  if (dirtyEdges.length > 0) {
+  if (mergedEdges.recordsToPush.length > 0) {
     const { error } = await client.from('nexus_edges').upsert(
-      dirtyEdges.map((e) => ({
+      mergedEdges.recordsToPush.map((e) => ({
         id: e.id,
         user_id: userId,
+        board_id: e.boardId ?? DEFAULT_BOARD_ID,
         source_id: e.sourceId,
         target_id: e.targetId,
         label: e.label ?? null,
@@ -315,43 +469,51 @@ export async function performTwoWaySync(): Promise<{
     if (error) throw error;
   }
 
-  // Pull remote state and resolve with Last-Write-Wins (updatedAt)
-  const [resGroups, resNodes, resEdges] = await Promise.all([
-    client.from('nexus_groups').select('*').eq('user_id', userId),
-    client.from('nexus_nodes').select('*').eq('user_id', userId),
-    client.from('nexus_edges').select('*').eq('user_id', userId),
-  ]);
-
-  if (resGroups.error) throw resGroups.error;
-  if (resNodes.error) throw resNodes.error;
-  if (resEdges.error) throw resEdges.error;
-
-  const remoteGroups = ((resGroups.data ?? []) as RemoteGroupRow[]).map(toGroupData);
-  const remoteNodes = ((resNodes.data ?? []) as RemoteNodeRow[]).map(toNodeData);
-  const remoteEdges = ((resEdges.data ?? []) as RemoteEdgeRow[]).map(toEdgeData);
-
-  const mergedGroups = mergeRecordsLWW(local.groups, remoteGroups);
-  const mergedNodes = mergeRecordsLWW(local.nodes, remoteNodes);
-  const mergedEdges = mergeRecordsLWW(local.edges, remoteEdges);
-
+  // 4. COMMIT MERGED WINNERS LOCALLY & ADVANCE CURSOR
   await Promise.all([
+    upsertBoardsLocal(mergedBoards.winners),
     upsertGroupsLocal(mergedGroups.winners),
     upsertNodesLocal(mergedNodes.winners),
     upsertEdgesLocal(mergedEdges.winners),
+    deleteBoardsLocal(mergedBoards.deleteIds),
     deleteGroupsLocal(mergedGroups.deleteIds),
     deleteNodesLocal(mergedNodes.deleteIds),
     deleteEdgesLocal(mergedEdges.deleteIds),
   ]);
 
-  // Include deleted markers for remote deletions so useGraphStore removes them if active in memory
+  const maxRemoteTs = Math.max(
+    cursor,
+    ...remoteBoards.map((b) => b.updatedAt),
+    ...remoteGroups.map((g) => g.updatedAt),
+    ...remoteNodes.map((n) => n.updatedAt),
+    ...remoteEdges.map((e) => e.updatedAt),
+  );
+  if (maxRemoteTs > 0) {
+    writeSyncCursor(userId, maxRemoteTs);
+  }
+
+  const remoteDeletedBoards = remoteBoards.filter((b) => b.syncStatus === 'deleted');
   const remoteDeletedNodes = remoteNodes.filter((n) => n.syncStatus === 'deleted');
   const remoteDeletedEdges = remoteEdges.filter((e) => e.syncStatus === 'deleted');
   const remoteDeletedGroups = remoteGroups.filter((g) => g.syncStatus === 'deleted');
 
+  const pushed =
+    mergedBoards.recordsToPush.length +
+    mergedGroups.recordsToPush.length +
+    mergedNodes.recordsToPush.length +
+    mergedEdges.recordsToPush.length;
+
+  const pulled =
+    mergedBoards.pulledCount +
+    mergedGroups.pulledCount +
+    mergedNodes.pulledCount +
+    mergedEdges.pulledCount;
+
   return {
-    pushed: dirtyGroups.length + dirtyNodes.length + dirtyEdges.length,
-    pulled: mergedGroups.pulledCount + mergedNodes.pulledCount + mergedEdges.pulledCount,
+    pushed,
+    pulled,
     merged: {
+      boards: [...mergedBoards.winners, ...remoteDeletedBoards],
       groups: [...mergedGroups.winners, ...remoteDeletedGroups],
       nodes: [...mergedNodes.winners, ...remoteDeletedNodes],
       edges: [...mergedEdges.winners, ...remoteDeletedEdges],
@@ -368,6 +530,11 @@ export function subscribeRealtimeChanges(
 
   const channel: RealtimeChannel = client
     .channel(`nexus-sync-${userId}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'nexus_boards', filter: `user_id=eq.${userId}` },
+      onRemoteUpdate,
+    )
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'nexus_nodes', filter: `user_id=eq.${userId}` },

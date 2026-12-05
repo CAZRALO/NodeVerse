@@ -464,10 +464,32 @@ export async function listDiscoverableUsers(): Promise<UserAccount[]> {
   const client = getSupabaseClient();
   if (client) {
     try {
-      const { data } = await client.from('nv_profiles').select('*').limit(40);
-      if (Array.isArray(data)) {
-        for (const row of data as SupabaseProfileRow[]) {
-          map.set(row.id, profileRowToAccount(row));
+      const publicRes = await client.from('nv_public_profiles').select('*').limit(40);
+      if (!publicRes.error && Array.isArray(publicRes.data)) {
+        for (const row of publicRes.data as Array<Omit<SupabaseProfileRow, 'email'>>) {
+          map.set(
+            row.id,
+            profileRowToAccount({
+              ...row,
+              email: '',
+            }),
+          );
+        }
+      } else {
+        const { data } = await client
+          .from('nv_profiles')
+          .select('id, display_name, handle, avatar_color, bio, created_at, updated_at')
+          .limit(40);
+        if (Array.isArray(data)) {
+          for (const row of data as Array<Omit<SupabaseProfileRow, 'email'>>) {
+            map.set(
+              row.id,
+              profileRowToAccount({
+                ...row,
+                email: '',
+              }),
+            );
+          }
         }
       }
     } catch {

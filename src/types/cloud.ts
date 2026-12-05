@@ -1,4 +1,4 @@
-import type { EdgeData, GroupData, NodeData, SyncState } from './graph';
+import type { BoardData, EdgeData, GroupData, NodeData, SyncState } from './graph';
 
 export type DriveProviderId = 'google_drive' | 'onedrive' | 'wps_drive' | 'dropbox';
 export type CloudProviderId = DriveProviderId | 'supabase';
@@ -38,6 +38,7 @@ export interface CloudSyncSnapshot {
   app: 'nodeverse';
   syncedAt: number;
   deviceId: string;
+  boards?: BoardData[];
   nodes: NodeData[];
   edges: EdgeData[];
   groups: GroupData[];

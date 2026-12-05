@@ -1,0 +1,17 @@
+{
+  "name": "NodeVerse — 2D Mindmap & 3D Knowledge Graph",
+  "short_name": "NodeVerse",
+  "description": "Local-first 2D Mindmap & 3D Knowledge Graph workspace for thinking, study, and multi-device sync.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090D16",
+  "theme_color": "#090D16",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

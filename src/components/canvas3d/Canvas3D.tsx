@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Focus,
   GitBranch,
+  Globe2,
   Layers,
   Orbit,
   RotateCw,
@@ -13,16 +14,19 @@ import {
   Tag,
   X,
 } from 'lucide-react';
+import { loadAllActiveAcrossBoards } from '../../db/localDb';
 import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
-import type { EdgeData, GroupData, NodeData } from '../../types/graph';
+import { DEFAULT_BOARD_ID, type BoardData, type EdgeData, type GroupData, type NodeData } from '../../types/graph';
 import {
   compute3DGroupSpheres,
+  computeCrossBoardBridges,
   computeNodeHierarchyMeta,
   stripMarkdownExcerpt,
 } from '../../utils/graphGeometry';
 import { useMediaQuery } from '../../utils/useMediaQuery';
+import { PresentationHud } from '../ui/PresentationHud';
 import {
   createAmbientStarfield,
   createGlossyNodeObject,
@@ -65,16 +69,83 @@ interface OrbitControlsLike {
 
 export function Canvas3D(): React.ReactElement {
   const t = useI18n();
+  const locale = useSettingsStore((s) => s.locale);
+  const isVi = locale === 'vi';
   const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
-  const nodes = useGraphStore((s) => s.nodes);
-  const edges = useGraphStore((s) => s.edges);
-  const groups = useGraphStore((s) => s.groups);
+  const storeNodes = useGraphStore((s) => s.nodes);
+  const storeEdges = useGraphStore((s) => s.edges);
+  const storeGroups = useGraphStore((s) => s.groups);
+  const boards = useGraphStore((s) => s.boards);
+  const activeBoardId = useGraphStore((s) => s.activeBoardId);
   const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
   const searchQuery = useGraphStore((s) => s.searchQuery);
   const focusNode3DTrigger = useGraphStore((s) => s.focusNode3DTrigger);
+  const presentationMode = useGraphStore((s) => s.presentationMode);
+  const presentationOrder = useGraphStore((s) => s.presentationOrder);
+  const presentationIndex = useGraphStore((s) => s.presentationIndex);
   const selectSingleNode = useGraphStore((s) => s.selectSingleNode);
   const clearSelection = useGraphStore((s) => s.clearSelection);
   const setViewMode = useGraphStore((s) => s.setViewMode);
+  const switchBoard = useGraphStore((s) => s.switchBoard);
+
+  const [scope, setScope] = useState<'board' | 'universe'>('board');
+  const [universeData, setUniverseData] = useState<{
+    boards: BoardData[];
+    nodes: NodeData[];
+    edges: EdgeData[];
+    groups: GroupData[];
+  } | null>(null);
+
+  useEffect(() => {
+    const onUniverseEvt = () => setScope('universe');
+    window.addEventListener('nv-open-universe-3d', onUniverseEvt);
+    return () => window.removeEventListener('nv-open-universe-3d', onUniverseEvt);
+  }, []);
+
+  useEffect(() => {
+    if (scope !== 'universe') return;
+    let cancelled = false;
+    void loadAllActiveAcrossBoards().then((data) => {
+      if (cancelled) return;
+      const bridges = computeCrossBoardBridges(data.boards, data.nodes);
+      const bridgeEdges: EdgeData[] = bridges.map((b, idx) => ({
+        id: `universe-bridge-${idx}`,
+        boardId: 'universe',
+        sourceId: b.sourceNodeId,
+        targetId: b.targetNodeId,
+        label: b.reason,
+        type: 'relation',
+        direction: 'both',
+        color: '#F43F5E',
+        updatedAt: Date.now(),
+      }));
+      // Represent each board as a synthetic constellation group in Universe 3D
+      const boardAsGroups: GroupData[] = data.boards.map((b) => ({
+        id: `boardgrp-${b.id}`,
+        name: `${b.icon ? `${b.icon} ` : ''}${b.name}`,
+        color: b.color,
+        collapsed: false,
+        updatedAt: b.updatedAt,
+      }));
+      const nodesInConstellations = data.nodes.map((n) => ({
+        ...n,
+        groupId: `boardgrp-${n.boardId ?? DEFAULT_BOARD_ID}`,
+      }));
+      setUniverseData({
+        boards: data.boards,
+        nodes: nodesInConstellations,
+        edges: [...data.edges, ...bridgeEdges],
+        groups: boardAsGroups,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [scope, boards, storeNodes, storeEdges]);
+
+  const nodes = scope === 'universe' && universeData ? universeData.nodes : storeNodes;
+  const edges = scope === 'universe' && universeData ? universeData.edges : storeEdges;
+  const groups = scope === 'universe' && universeData ? universeData.groups : storeGroups;
 
   const { isMobile, isCoarsePointer } = useMediaQuery();
   const lowPowerGpu = isMobile || isCoarsePointer;
@@ -482,6 +553,9 @@ export function Canvas3D(): React.ReactElement {
     }
 
     const nodeIds = new Set(nodes.map((n) => n.id));
+    const boardIdxMap = new Map(boards.map((b, i) => [b.id, i]));
+    const totalBoards = Math.max(1, boards.length);
+
     const graphNodes: Graph3DNode[] = nodes.map((n) => {
       const cached = positionCacheRef.current.get(n.id);
       const grp = n.groupId ? groupMap.get(n.groupId) : undefined;
@@ -490,6 +564,15 @@ export function Canvas3D(): React.ReactElement {
       const isRoot = Boolean(meta?.isRoot);
       const val = isRoot ? Math.max(2.6, 1.8 + deg * 0.45) : Math.max(1.2, 1 + deg * 0.42);
       const radius = Math.cbrt(val) * 5.2;
+
+      let sectorOffsetX = 0;
+      let sectorOffsetY = 0;
+      if (scope === 'universe' && totalBoards > 1) {
+        const bIdx = boardIdxMap.get(n.boardId ?? DEFAULT_BOARD_ID) ?? 0;
+        const angle = (bIdx / totalBoards) * Math.PI * 2;
+        sectorOffsetX = Math.cos(angle) * 210;
+        sectorOffsetY = Math.sin(angle) * 160;
+      }
 
       return {
         id: n.id,
@@ -500,8 +583,8 @@ export function Canvas3D(): React.ReactElement {
         radius,
         degree: deg,
         isRoot,
-        x: cached?.x ?? (n.position2D.x - 400) * 0.28,
-        y: cached?.y ?? -(n.position2D.y - 320) * 0.28,
+        x: cached?.x ?? (n.position2D.x - 400) * 0.25 + sectorOffsetX,
+        y: cached?.y ?? -(n.position2D.y - 320) * 0.25 + sectorOffsetY,
         z: cached?.z ?? (Math.random() - 0.5) * 80,
       };
     });
@@ -517,7 +600,7 @@ export function Canvas3D(): React.ReactElement {
       }));
 
     fg.graphData({ nodes: graphNodes, links: graphLinks });
-  }, [nodes, edges, groupMap, hierarchyMetaMap]);
+  }, [nodes, edges, groupMap, hierarchyMetaMap, scope, boards]);
 
   // Update glossy custom objects and dispose previous custom textures/halos before refreshing
   useEffect(() => {
@@ -620,6 +703,32 @@ export function Canvas3D(): React.ReactElement {
     groups,
   ]);
 
+  // Fly camera to active node during 3D Presentation Mode
+  useEffect(() => {
+    if (!presentationMode || presentationOrder.length === 0 || !graphRef.current) return;
+    const fg = graphRef.current;
+    const nodeId = presentationOrder[presentationIndex];
+    const target = fg.graphData().nodes.find((n) => n.id === nodeId);
+    if (!target) return;
+
+    setFocusedGroupId(null);
+    setFocusedNodeId(target.id);
+    const x = target.x ?? 0;
+    const y = target.y ?? 0;
+    const z = target.z ?? 0;
+    const dist = 130;
+    const ratio = 1 + dist / Math.hypot(x, y, z || 1);
+    fg.cameraPosition(
+      {
+        x: x * ratio || dist,
+        y: y * ratio || 35,
+        z: z * ratio || dist,
+      },
+      { x, y, z },
+      750,
+    );
+  }, [presentationMode, presentationIndex, presentationOrder]);
+
   // Fly camera to a specific node when triggered via Search or Inspector
   useEffect(() => {
     if (!focusNode3DTrigger || !graphRef.current) return;
@@ -703,6 +812,47 @@ export function Canvas3D(): React.ReactElement {
 
       {/* 3D Studio HUD */}
       <div className="pointer-events-auto absolute left-3 top-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-1 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-2 py-1.5 shadow-lg backdrop-blur-xl">
+        {/* Board vs Universe Scope Switcher */}
+        {boards.length >= 2 && (
+          <>
+            <div className="flex items-center rounded-xl bg-[var(--nv-muted)] p-0.5">
+              <button
+                type="button"
+                aria-pressed={scope === 'board'}
+                onClick={() => {
+                  positionCacheRef.current.clear();
+                  setScope('board');
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition ${
+                  scope === 'board'
+                    ? 'bg-[var(--nv-surface)] text-[var(--nv-accent)] shadow-sm'
+                    : 'text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">{isVi ? 'Bảng này' : 'Board'}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={scope === 'universe'}
+                onClick={() => {
+                  positionCacheRef.current.clear();
+                  setScope('universe');
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition ${
+                  scope === 'universe'
+                    ? 'bg-[var(--nv-surface)] text-purple-400 shadow-sm'
+                    : 'text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]'
+                }`}
+              >
+                <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">{isVi ? 'Vũ trụ 3D' : 'Universe'}</span>
+              </button>
+            </div>
+            <span className="mx-0.5 h-4 w-px bg-[var(--nv-border)]" aria-hidden="true" />
+          </>
+        )}
+
         {/* 3D Layout Mode Switcher */}
         <div
           role="group"
@@ -942,21 +1092,40 @@ export function Canvas3D(): React.ReactElement {
             </div>
           )}
 
-          <div className="mt-2.5 flex items-center justify-between border-t border-[var(--nv-border)] pt-2">
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--nv-border)] pt-2">
             <span className="text-[10px] text-[var(--nv-text-subtle)]">
               {t.canvas3d.hoverClickHint}
             </span>
-            <button
-              type="button"
-              onClick={() => selectSingleNode(activeCardNode.id, true)}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--nv-muted)] px-2 py-1 text-[11px] font-semibold text-[var(--nv-accent)] transition hover:bg-[var(--nv-hover)]"
-            >
-              <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
-              {t.canvas3d.inspectAction}
-            </button>
+            {scope === 'universe' &&
+            activeCardNode.boardId &&
+            activeCardNode.boardId !== activeBoardId ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const targetBoardId = activeCardNode.boardId!;
+                  setScope('board');
+                  void switchBoard(targetBoardId);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-purple-500/20 px-2 py-1 text-[11px] font-semibold text-purple-300 transition hover:bg-purple-500/30"
+              >
+                <Globe2 className="h-3 w-3" aria-hidden="true" />
+                {isVi ? 'Mở bảng này' : 'Open board'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => selectSingleNode(activeCardNode.id, true)}
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--nv-muted)] px-2 py-1 text-[11px] font-semibold text-[var(--nv-accent)] transition hover:bg-[var(--nv-hover)]"
+              >
+                <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+                {t.canvas3d.inspectAction}
+              </button>
+            )}
           </div>
         </div>
       )}
+
+      <PresentationHud />
 
       {/* Subtle interaction tip */}
       <div className="pointer-events-none absolute bottom-3 left-1/2 hidden -translate-x-1/2 rounded-full border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-3.5 py-1 text-[11px] text-[var(--nv-text-muted)] shadow-sm backdrop-blur-md xl:block">

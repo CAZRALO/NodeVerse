@@ -7,13 +7,19 @@ import {
   Maximize2,
   Plus,
   SlidersHorizontal,
+  Undo2,
+  Wand2,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
 import { useAddNodeAtCenter } from '../../utils/useAddNodeAtCenter';
 import { useToolbarRoving } from '../../utils/useToolbarRoving';
 
-export function TabletFloatingBar(): React.ReactElement {
+export function TabletFloatingBar({
+  onOpenAi,
+}: {
+  onOpenAi?: () => void;
+} = {}): React.ReactElement {
   const t = useI18n();
   const toolbarRef = useRef<HTMLDivElement>(null);
   useToolbarRoving(toolbarRef);
@@ -22,6 +28,7 @@ export function TabletFloatingBar(): React.ReactElement {
   const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
   const lassoMode = useGraphStore((s) => s.lassoMode);
   const inspectorOpen = useGraphStore((s) => s.inspectorOpen);
+  const canUndo = useGraphStore((s) => s.past.length > 0);
 
   const addChildNode = useGraphStore((s) => s.addChildNode);
   const setLassoMode = useGraphStore((s) => s.setLassoMode);
@@ -29,6 +36,7 @@ export function TabletFloatingBar(): React.ReactElement {
   const applyAutoLayout = useGraphStore((s) => s.applyAutoLayout);
   const triggerFitView = useGraphStore((s) => s.triggerFitView);
   const setInspectorOpen = useGraphStore((s) => s.setInspectorOpen);
+  const undo = useGraphStore((s) => s.undo);
   const handleAddNode = useAddNodeAtCenter();
 
   const canAddChild = selectedNodeIds.length === 1;
@@ -126,6 +134,31 @@ export function TabletFloatingBar(): React.ReactElement {
           >
             <Maximize2 className="h-4.5 w-4.5" aria-hidden="true" />
           </button>
+
+          <button
+            type="button"
+            aria-disabled={!canUndo}
+            onClick={() => {
+              if (canUndo) undo();
+            }}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            className="toolbar-btn-hover flex h-11 w-11 items-center justify-center rounded-xl text-[var(--nv-text)]"
+          >
+            <Undo2 className="h-4.5 w-4.5" aria-hidden="true" />
+          </button>
+
+          {onOpenAi && (
+            <button
+              type="button"
+              onClick={onOpenAi}
+              title="AI Assistant"
+              aria-label="AI Assistant"
+              className="toolbar-btn-hover flex h-11 w-11 items-center justify-center rounded-xl text-purple-400"
+            >
+              <Wand2 className="h-4.5 w-4.5" aria-hidden="true" />
+            </button>
+          )}
 
           <button
             type="button"

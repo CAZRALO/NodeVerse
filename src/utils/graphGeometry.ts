@@ -1,4 +1,4 @@
-import type { EdgeData, NodeData } from '../types/graph';
+import type { BoardData, EdgeData, NodeData } from '../types/graph';
 
 export type HandleSide = 'top' | 'right' | 'bottom' | 'left';
 
@@ -223,4 +223,203 @@ export function compute3DGroupSpheres(
   }
 
   return spheres;
+}
+
+/**
+ * Traverses hierarchy edges from collapsed parent nodes (node.collapsed === true)
+ * and returns hidden descendant IDs along with direct hidden descendant counts per collapsed node.
+ */
+export function computeHiddenBySubtreeCollapse(
+  nodes: Array<Pick<NodeData, 'id' | 'collapsed'>>,
+  edges: Array<Pick<EdgeData, 'sourceId' | 'targetId' | 'type'>>,
+): { hiddenNodeIds: Set<string>; hiddenCounts: Map<string, number> } {
+  const childrenMap = new Map<string, string[]>();
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+  for (const edge of edges) {
+    if (edge.type !== 'hierarchy') continue;
+    if (!nodeMap.has(edge.sourceId) || !nodeMap.has(edge.targetId)) continue;
+    const arr = childrenMap.get(edge.sourceId) ?? [];
+    arr.push(edge.targetId);
+    childrenMap.set(edge.sourceId, arr);
+  }
+
+  const hiddenNodeIds = new Set<string>();
+  const hiddenCounts = new Map<string, number>();
+
+  for (const node of nodes) {
+    if (!node.collapsed) continue;
+    const queue = [...(childrenMap.get(node.id) ?? [])];
+    const visitedLocal = new Set<string>([node.id]);
+    let count = 0;
+
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      if (visitedLocal.has(curr)) continue;
+      visitedLocal.add(curr);
+      hiddenNodeIds.add(curr);
+      count += 1;
+      for (const nxt of childrenMap.get(curr) ?? []) {
+        if (!visitedLocal.has(nxt)) queue.push(nxt);
+      }
+    }
+
+    if (count > 0) {
+      hiddenCounts.set(node.id, count);
+    }
+  }
+
+  return { hiddenNodeIds, hiddenCounts };
+}
+
+/**
+ * Computes a clean presentation traversal order (DFS along hierarchy from root or startNodeId,
+ * appending any remaining disconnected nodes in 2D top-to-bottom order).
+ */
+export function computePresentationOrder(
+  nodes: NodeData[],
+  edges: EdgeData[],
+  startNodeId?: string,
+): string[] {
+  if (nodes.length === 0) return [];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const childrenMap = new Map<string, string[]>();
+  const inDegree = new Map<string, number>(nodes.map((n) => [n.id, 0]));
+
+  for (const edge of edges) {
+    if (!nodeMap.has(edge.sourceId) || !nodeMap.has(edge.targetId)) continue;
+    if (edge.type === 'hierarchy') {
+      const list = childrenMap.get(edge.sourceId) ?? [];
+      list.push(edge.targetId);
+      childrenMap.set(edge.sourceId, list);
+      inDegree.set(edge.targetId, (inDegree.get(edge.targetId) ?? 0) + 1);
+    }
+  }
+
+  // Sort children top-to-bottom by Y then X for natural reading flow
+  for (const [pid, children] of childrenMap) {
+    children.sort((a, b) => {
+      const na = nodeMap.get(a)!;
+      const nb = nodeMap.get(b)!;
+      return na.position2D.y - nb.position2D.y || na.position2D.x - nb.position2D.x;
+    });
+    childrenMap.set(pid, children);
+  }
+
+  const order: string[] = [];
+  const visited = new Set<string>();
+
+  const dfs = (id: string) => {
+    if (visited.has(id) || !nodeMap.has(id)) return;
+    visited.add(id);
+    order.push(id);
+    for (const childId of childrenMap.get(id) ?? []) {
+      dfs(childId);
+    }
+  };
+
+  if (startNodeId && nodeMap.has(startNodeId)) {
+    dfs(startNodeId);
+  } else {
+    const roots = nodes
+      .filter((n) => (inDegree.get(n.id) ?? 0) === 0)
+      .sort((a, b) => a.position2D.y - b.position2D.y || a.position2D.x - b.position2D.x);
+    for (const r of roots) {
+      dfs(r.id);
+    }
+  }
+
+  // Append any remaining nodes (cycles or disconnected)
+  const remaining = [...nodes]
+    .filter((n) => !visited.has(n.id))
+    .sort((a, b) => a.position2D.y - b.position2D.y || a.position2D.x - b.position2D.x);
+  for (const n of remaining) {
+    dfs(n.id);
+  }
+
+  return order;
+}
+
+export interface CrossBoardBridge {
+  sourceNodeId: string;
+  targetNodeId: string;
+  reason: string;
+}
+
+/**
+ * Discovers semantic bridges between nodes in DIFFERENT boards via shared #tags or [[Wikilinks]],
+ * capped cleanly per tag/pair so Universe 3D remains uncluttered.
+ */
+export function computeCrossBoardBridges(
+  allBoards: BoardData[],
+  allNodes: NodeData[],
+  maxBridges = 48,
+): CrossBoardBridge[] {
+  if (allBoards.length < 2 || allNodes.length < 2) return [];
+  const activeBoardIds = new Set(allBoards.map((b) => b.id));
+  const nodes = allNodes.filter((n) => !n.boardId || activeBoardIds.has(n.boardId));
+
+  const bridges: CrossBoardBridge[] = [];
+  const pairKeys = new Set<string>();
+
+  const pushBridge = (a: NodeData, b: NodeData, reason: string) => {
+    if (bridges.length >= maxBridges) return;
+    if (a.id === b.id) return;
+    const ba = a.boardId ?? 'board-default';
+    const bb = b.boardId ?? 'board-default';
+    if (ba === bb) return;
+    const key = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`;
+    if (pairKeys.has(key)) return;
+    pairKeys.add(key);
+    bridges.push({ sourceNodeId: a.id, targetNodeId: b.id, reason });
+  };
+
+  // 1. [[Wikilink]] matches across boards
+  const titleIndex = new Map<string, NodeData[]>();
+  for (const n of nodes) {
+    const norm = n.title.trim().toLowerCase();
+    if (!norm) continue;
+    const list = titleIndex.get(norm) ?? [];
+    list.push(n);
+    titleIndex.set(norm, list);
+  }
+
+  const wikiRe = /\[\[([^\]]+)\]\]/g;
+  for (const src of nodes) {
+    const desc = src.description ?? '';
+    if (!desc.includes('[[')) continue;
+    wikiRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = wikiRe.exec(desc)) !== null) {
+      const targetTitle = m[1].trim().toLowerCase();
+      const targets = titleIndex.get(targetTitle) ?? [];
+      for (const tgt of targets) {
+        pushBridge(src, tgt, `[[${m[1].trim()}]]`);
+      }
+    }
+  }
+
+  // 2. Shared #tag bridges across boards
+  const tagMap = new Map<string, NodeData[]>();
+  for (const n of nodes) {
+    for (const rawTag of n.tags) {
+      const tag = rawTag.trim().toLowerCase();
+      if (!tag) continue;
+      const list = tagMap.get(tag) ?? [];
+      list.push(n);
+      tagMap.set(tag, list);
+    }
+  }
+
+  for (const [tag, list] of tagMap) {
+    if (list.length < 2) continue;
+    const anchor = list[0];
+    for (let i = 1; i < list.length; i++) {
+      pushBridge(anchor, list[i], `#${tag}`);
+      if (bridges.length >= maxBridges) break;
+    }
+    if (bridges.length >= maxBridges) break;
+  }
+
+  return bridges;
 }

@@ -73,7 +73,7 @@ interface CommunityState {
   deletePost: (postId: string, user: UserAccount) => Promise<void>;
   clonePostToWorkspace: (
     postId: string,
-    mode: 'replace' | 'merge',
+    mode: 'replace' | 'merge' | 'new-board',
     targetView?: Exclude<ViewMode, 'forum'>,
   ) => Promise<void>;
 
@@ -93,12 +93,13 @@ interface CommunityState {
   resolveShareInput: (rawCodeOrLink: string) => Promise<IncomingSharePreview>;
   checkUrlForIncomingShare: () => Promise<void>;
   acceptIncomingShare: (
-    mode: 'replace' | 'merge',
+    mode: 'replace' | 'merge' | 'new-board',
     targetView?: Exclude<ViewMode, 'forum'>,
   ) => Promise<void>;
+  viewIncomingShareReadOnly: (targetView?: Exclude<ViewMode, 'forum'>) => void;
   openShareRecord: (
     rec: SharedMindmapRecord,
-    mode: 'replace' | 'merge',
+    mode: 'replace' | 'merge' | 'new-board',
     targetView?: Exclude<ViewMode, 'forum'>,
   ) => Promise<void>;
   revokeShare: (shareId: string, user: UserAccount) => Promise<void>;
@@ -213,7 +214,7 @@ export const useCommunityStore = create<CommunityState>((set, get) => ({
     const post = get().posts.find((p) => p.id === postId);
     if (!post) return;
 
-    await useGraphStore.getState().importGraph(post.snapshot, mode);
+    await useGraphStore.getState().importGraph(post.snapshot, mode, post.title);
     useGraphStore.getState().setViewMode(targetView);
     useGraphStore.getState().triggerFitView();
     useGraphStore.getState().announce(tStore().postCloned(post.title));
@@ -359,15 +360,29 @@ export const useCommunityStore = create<CommunityState>((set, get) => ({
   acceptIncomingShare: async (mode, targetView = '2d') => {
     const preview = get().incomingShare;
     if (!preview) return;
-    await useGraphStore.getState().importGraph(preview.snapshot, mode);
+    await useGraphStore.getState().importGraph(preview.snapshot, mode, preview.title);
     useGraphStore.getState().setViewMode(targetView);
     useGraphStore.getState().triggerFitView();
     useGraphStore.getState().announce(tStore().shareImported(preview.title));
     set({ incomingShare: null });
   },
 
+  viewIncomingShareReadOnly: (targetView = '2d') => {
+    const preview = get().incomingShare;
+    if (!preview) return;
+    useGraphStore.getState().enterReadOnlyPreview({
+      title: preview.title,
+      authorName: preview.authorName,
+      authorHandle: preview.authorHandle,
+      snapshot: preview.snapshot,
+    });
+    useGraphStore.getState().setViewMode(targetView);
+    useGraphStore.getState().triggerFitView();
+    set({ incomingShare: null });
+  },
+
   openShareRecord: async (rec, mode, targetView = '2d') => {
-    await useGraphStore.getState().importGraph(rec.snapshot, mode);
+    await useGraphStore.getState().importGraph(rec.snapshot, mode, rec.title);
     useGraphStore.getState().setViewMode(targetView);
     useGraphStore.getState().triggerFitView();
     useGraphStore.getState().announce(tStore().shareImported(rec.title));

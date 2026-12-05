@@ -6,12 +6,14 @@ import {
   type DriveProviderId,
   type WpsConnectionMode,
 } from '../../types/cloud';
-import type { EdgeData, GroupData, NodeData } from '../../types/graph';
+import type { BoardData, EdgeData, GroupData, NodeData } from '../../types/graph';
 import {
+  deleteBoardsLocal,
   deleteEdgesLocal,
   deleteGroupsLocal,
   deleteNodesLocal,
   loadAllLocalRecords,
+  upsertBoardsLocal,
   upsertEdgesLocal,
   upsertGroupsLocal,
   upsertNodesLocal,
@@ -152,16 +154,19 @@ export function getOrCreateDeviceId(): string {
  * and prunes tombstones older than 30 days.
  */
 export function mergeSnapshotLWW(
-  local: { nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] },
-  remote: { nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] } | null,
+  local: { boards?: BoardData[]; nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] },
+  remote: { boards?: BoardData[]; nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] } | null,
   now = Date.now(),
 ): {
+  snapshotBoards: BoardData[];
   snapshotNodes: NodeData[];
   snapshotEdges: EdgeData[];
   snapshotGroups: GroupData[];
+  activeBoards: BoardData[];
   activeNodes: NodeData[];
   activeEdges: EdgeData[];
   activeGroups: GroupData[];
+  expiredBoardIds: string[];
   expiredNodeIds: string[];
   expiredEdgeIds: string[];
   expiredGroupIds: string[];
@@ -216,23 +221,35 @@ export function mergeSnapshotLWW(
     return { snapshotList, activeList, expiredIds, pushedCount, pulledCount };
   };
 
-  const remoteSafe = remote ?? { nodes: [], edges: [], groups: [] };
+  const remoteSafe = remote ?? { boards: [], nodes: [], edges: [], groups: [] };
+  const mergedBoards = mergeCollection(local.boards ?? [], remoteSafe.boards ?? []);
   const mergedGroups = mergeCollection(local.groups, remoteSafe.groups);
   const mergedNodes = mergeCollection(local.nodes, remoteSafe.nodes);
   const mergedEdges = mergeCollection(local.edges, remoteSafe.edges);
 
   return {
+    snapshotBoards: mergedBoards.snapshotList,
     snapshotNodes: mergedNodes.snapshotList,
     snapshotEdges: mergedEdges.snapshotList,
     snapshotGroups: mergedGroups.snapshotList,
+    activeBoards: mergedBoards.activeList,
     activeNodes: mergedNodes.activeList,
     activeEdges: mergedEdges.activeList,
     activeGroups: mergedGroups.activeList,
+    expiredBoardIds: mergedBoards.expiredIds,
     expiredNodeIds: mergedNodes.expiredIds,
     expiredEdgeIds: mergedEdges.expiredIds,
     expiredGroupIds: mergedGroups.expiredIds,
-    pushedCount: mergedGroups.pushedCount + mergedNodes.pushedCount + mergedEdges.pushedCount,
-    pulledCount: mergedGroups.pulledCount + mergedNodes.pulledCount + mergedEdges.pulledCount,
+    pushedCount:
+      mergedBoards.pushedCount +
+      mergedGroups.pushedCount +
+      mergedNodes.pushedCount +
+      mergedEdges.pushedCount,
+    pulledCount:
+      mergedBoards.pulledCount +
+      mergedGroups.pulledCount +
+      mergedNodes.pulledCount +
+      mergedEdges.pulledCount,
   };
 }
 
@@ -338,7 +355,7 @@ export async function syncWithCloudDrive(providerId: DriveProviderId): Promise<{
   pushed: number;
   pulled: number;
   updatedCreds: DriveCredentials;
-  merged: { nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] };
+  merged: { boards: BoardData[]; nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] };
 }> {
   const adapter = getDriveAdapter(providerId);
   let creds = loadAllDriveConfigs()[providerId];
@@ -377,6 +394,7 @@ export async function syncWithCloudDrive(providerId: DriveProviderId): Promise<{
     app: 'nodeverse',
     syncedAt: Date.now(),
     deviceId: getOrCreateDeviceId(),
+    boards: merged.snapshotBoards,
     nodes: merged.snapshotNodes,
     edges: merged.snapshotEdges,
     groups: merged.snapshotGroups,
@@ -395,9 +413,11 @@ export async function syncWithCloudDrive(providerId: DriveProviderId): Promise<{
   saveDriveCredentials(providerId, updatedCreds);
 
   await Promise.all([
+    upsertBoardsLocal(merged.snapshotBoards),
     upsertGroupsLocal(merged.snapshotGroups),
     upsertNodesLocal(merged.snapshotNodes),
     upsertEdgesLocal(merged.snapshotEdges),
+    deleteBoardsLocal(merged.expiredBoardIds),
     deleteGroupsLocal(merged.expiredGroupIds),
     deleteNodesLocal(merged.expiredNodeIds),
     deleteEdgesLocal(merged.expiredEdgeIds),
@@ -408,6 +428,7 @@ export async function syncWithCloudDrive(providerId: DriveProviderId): Promise<{
     pulled: merged.pulledCount,
     updatedCreds,
     merged: {
+      boards: merged.snapshotBoards,
       nodes: merged.snapshotNodes,
       edges: merged.snapshotEdges,
       groups: merged.snapshotGroups,

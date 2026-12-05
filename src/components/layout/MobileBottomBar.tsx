@@ -5,6 +5,7 @@ import {
   Lasso,
   Plus,
   SlidersHorizontal,
+  Undo2,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
@@ -20,11 +21,13 @@ export function MobileBottomBar(): React.ReactElement {
   const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
   const lassoMode = useGraphStore((s) => s.lassoMode);
   const inspectorOpen = useGraphStore((s) => s.inspectorOpen);
+  const canUndo = useGraphStore((s) => s.past.length > 0);
 
   const setLassoMode = useGraphStore((s) => s.setLassoMode);
   const createGroupFromSelection = useGraphStore((s) => s.createGroupFromSelection);
   const applyAutoLayout = useGraphStore((s) => s.applyAutoLayout);
   const setInspectorOpen = useGraphStore((s) => s.setInspectorOpen);
+  const undo = useGraphStore((s) => s.undo);
   const handleQuickAdd = useAddNodeAtCenter();
 
   const canGroup = selectedNodeIds.length >= 2;
@@ -40,7 +43,7 @@ export function MobileBottomBar(): React.ReactElement {
         role="toolbar"
         aria-label={t.toolbar.mobileToolbarAria}
         {...({ focusgroup: 'toolbar wrap' } as Record<string, string>)}
-        className="grid grid-cols-5 gap-1"
+        className="grid grid-cols-6 gap-1"
       >
         <button
           type="button"
@@ -89,6 +92,19 @@ export function MobileBottomBar(): React.ReactElement {
         >
           <AlignHorizontalSpaceAround className="h-5 w-5" aria-hidden="true" />
           <span>{t.toolbar.layoutShort}</span>
+        </button>
+
+        <button
+          type="button"
+          aria-disabled={!canUndo}
+          onClick={() => {
+            if (canUndo) undo();
+          }}
+          aria-label="Undo"
+          className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-[var(--nv-text-muted)] active:bg-[var(--nv-hover)] disabled:opacity-40"
+        >
+          <Undo2 className="h-5 w-5" aria-hidden="true" />
+          <span>Undo</span>
         </button>
 
         <button

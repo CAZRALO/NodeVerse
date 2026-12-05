@@ -6,37 +6,55 @@ import {
   Download,
   FolderPlus,
   GitFork,
+  GraduationCap,
   Lasso,
   Maximize2,
+  Play,
   Plus,
+  Redo2,
+  Undo2,
+  Wand2,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import { useAddNodeAtCenter } from '../../utils/useAddNodeAtCenter';
 import { useToolbarRoving } from '../../utils/useToolbarRoving';
 
 interface DesktopSidebarProps {
   onOpenExport: () => void;
   onOpenSync: () => void;
+  onOpenAi: () => void;
 }
 
 export function DesktopSidebar({
   onOpenExport,
   onOpenSync,
+  onOpenAi,
 }: DesktopSidebarProps): React.ReactElement {
   const t = useI18n();
+  const isVi = useSettingsStore((s) => s.locale) === 'vi';
   const toolbarRef = useRef<HTMLDivElement>(null);
   useToolbarRoving(toolbarRef);
 
   const viewMode = useGraphStore((s) => s.viewMode);
   const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
   const lassoMode = useGraphStore((s) => s.lassoMode);
+  const canUndo = useGraphStore((s) => s.past.length > 0);
+  const canRedo = useGraphStore((s) => s.future.length > 0);
+  const presentationMode = useGraphStore((s) => s.presentationMode);
+  const studyMode = useGraphStore((s) => s.studyMode);
 
   const addChildNode = useGraphStore((s) => s.addChildNode);
   const setLassoMode = useGraphStore((s) => s.setLassoMode);
   const createGroupFromSelection = useGraphStore((s) => s.createGroupFromSelection);
   const applyAutoLayout = useGraphStore((s) => s.applyAutoLayout);
   const triggerFitView = useGraphStore((s) => s.triggerFitView);
+  const undo = useGraphStore((s) => s.undo);
+  const redo = useGraphStore((s) => s.redo);
+  const startPresentation = useGraphStore((s) => s.startPresentation);
+  const stopPresentation = useGraphStore((s) => s.stopPresentation);
+  const toggleStudyMode = useGraphStore((s) => s.toggleStudyMode);
   const handleAddCenterNode = useAddNodeAtCenter();
 
   const canAddChild = selectedNodeIds.length === 1;
@@ -151,12 +169,73 @@ export function DesktopSidebar({
         <div role="group" aria-label={t.toolbar.groupBackupSync} className="flex flex-col items-center gap-1.5">
           <button
             type="button"
+            aria-disabled={!canUndo}
+            onClick={() => {
+              if (canUndo) undo();
+            }}
+            title={isVi ? 'Hoàn tác (Ctrl+Z)' : 'Undo (Ctrl+Z)'}
+            aria-label={isVi ? 'Hoàn tác' : 'Undo'}
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
+          >
+            <Undo2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            aria-disabled={!canRedo}
+            onClick={() => {
+              if (canRedo) redo();
+            }}
+            title={isVi ? 'Làm lại (Ctrl+Shift+Z)' : 'Redo (Ctrl+Shift+Z)'}
+            aria-label={isVi ? 'Làm lại' : 'Redo'}
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
+          >
+            <Redo2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={presentationMode}
+            onClick={() => (presentationMode ? stopPresentation() : startPresentation())}
+            title={isVi ? 'Trình chiếu (Presentation)' : 'Presentation Mode'}
+            aria-label={isVi ? 'Trình chiếu' : 'Presentation Mode'}
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-emerald)] transition"
+          >
+            <Play className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={studyMode}
+            aria-disabled={!is2D}
+            onClick={() => {
+              if (is2D) toggleStudyMode();
+            }}
+            title={isVi ? 'Chế độ Ôn tập (Active Recall)' : 'Study Mode (Active Recall)'}
+            aria-label={isVi ? 'Chế độ Ôn tập' : 'Study Mode'}
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-amber-500 transition"
+          >
+            <GraduationCap className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenAi}
+            title={isVi ? 'Trợ lý AI' : 'AI Assistant'}
+            aria-label={isVi ? 'Trợ lý AI' : 'AI Assistant'}
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-purple-400 transition"
+          >
+            <Wand2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenExport}
             title={t.toolbar.exportImport}
             aria-label={t.toolbar.exportImport}
-            className="toolbar-btn-hover flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
           >
-            <Download className="h-4.5 w-4.5" aria-hidden="true" />
+            <Download className="h-4 w-4" aria-hidden="true" />
           </button>
 
           <button
@@ -164,9 +243,9 @@ export function DesktopSidebar({
             onClick={onOpenSync}
             title={t.toolbar.cloudSync}
             aria-label={t.toolbar.cloudSync}
-            className="toolbar-btn-hover flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--nv-accent)] transition"
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-accent)] transition"
           >
-            <Cloud className="h-4.5 w-4.5" aria-hidden="true" />
+            <Cloud className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>

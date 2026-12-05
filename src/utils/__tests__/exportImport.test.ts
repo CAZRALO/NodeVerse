@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildExportJson, parseAndValidateGraphJson } from '../exportImport';
+import {
+  buildExportJson,
+  buildExportMarkdown,
+  buildExportMermaid,
+  buildExportSvg,
+  parseAndValidateGraphJson,
+  parseMarkdownOutlineToGraph,
+} from '../exportImport';
 import { MAX_IMPORT_BYTES } from '../validation';
 
 describe('exportImport utilities', () => {
@@ -87,5 +94,98 @@ describe('exportImport utilities', () => {
     expect(parseAndValidateGraphJson(JSON.stringify({ foo: 1 })).ok).toBe(false);
     const oversized = 'x'.repeat(MAX_IMPORT_BYTES + 1);
     expect(parseAndValidateGraphJson(oversized).ok).toBe(false);
+  });
+
+  it('exports SVG, Mermaid, and round-trips Markdown Outline with tags, status, and wikilinks', () => {
+    const now = Date.now();
+    const nodes = [
+      {
+        id: 'n1',
+        title: 'System Design',
+        description: 'Core architecture',
+        color: '#38BDF8',
+        tags: ['arch'],
+        groupId: 'g1',
+        position2D: { x: 10, y: 20 },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'n2',
+        title: 'Database',
+        description: 'Uses [[Cache]]',
+        color: '#22C55E',
+        tags: ['db'],
+        status: 'done' as const,
+        groupId: 'g1',
+        position2D: { x: 300, y: 20 },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'n3',
+        title: 'Cache',
+        color: '#A855F7',
+        tags: [],
+        groupId: null,
+        position2D: { x: 300, y: 160 },
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+    const edges = [
+      {
+        id: 'e1',
+        sourceId: 'n1',
+        targetId: 'n2',
+        type: 'hierarchy' as const,
+        direction: 'forward' as const,
+        updatedAt: now,
+      },
+      {
+        id: 'e2',
+        sourceId: 'n2',
+        targetId: 'n3',
+        label: 'invalidates',
+        type: 'relation' as const,
+        direction: 'forward' as const,
+        updatedAt: now,
+      },
+    ];
+    const groups = [
+      {
+        id: 'g1',
+        name: 'Backend',
+        color: '#38BDF8',
+        collapsed: false,
+        position2D: { x: 0, y: 0 },
+        dimensions2D: { width: 560, height: 180 },
+        updatedAt: now,
+      },
+    ];
+
+    const svg = buildExportSvg(nodes, edges, groups, { theme: 'dark', title: 'Test Board' });
+    expect(svg).toContain('<svg');
+    expect(svg).toContain('System Design');
+    expect(svg).toContain('Backend');
+
+    const mermaid = buildExportMermaid(nodes, edges, groups);
+    expect(mermaid).toContain('flowchart LR');
+    expect(mermaid).toContain('subgraph grp_g1');
+    expect(mermaid).toContain('-.->|"invalidates"|');
+
+    const md = buildExportMarkdown(nodes, edges, groups, 'My Map');
+    expect(md).toContain('# My Map');
+    expect(md).toContain('[x] Database #db');
+
+    const mdParsed = parseMarkdownOutlineToGraph(
+      `# Root #core\n## Branch A\n- [x] Done Task #done\n  > Links to [[Branch B]]\n## Branch B`,
+    );
+    expect(mdParsed.ok).toBe(true);
+    if (mdParsed.ok) {
+      expect(mdParsed.payload.nodes.length).toBe(4);
+      expect(mdParsed.payload.nodes.some((n) => n.status === 'done')).toBe(true);
+      expect(mdParsed.payload.edges.some((e) => e.type === 'relation')).toBe(true);
+    }
   });
 });

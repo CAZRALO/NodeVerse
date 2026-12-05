@@ -1,19 +1,26 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Handle, NodeToolbar, Position, type Node, type NodeProps } from '@xyflow/react';
 import {
+  CheckCircle2,
+  Circle,
+  Clock3,
   CornerDownRight,
   Crosshair,
+  ExternalLink,
+  Eye,
   FileText,
   GitBranch,
   Link2,
+  Minus,
   Pencil,
   Plus,
   Sparkles,
   Trash2,
+  Wand2,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
-import { NODE_COLOR_PALETTE, type NodeData } from '../../types/graph';
+import { NODE_COLOR_PALETTE, type NodeData, type NodeStatus } from '../../types/graph';
 import { stripMarkdownExcerpt } from '../../utils/graphGeometry';
 
 export interface MindFlowNodeData extends Record<string, unknown> {
@@ -24,15 +31,27 @@ export interface MindFlowNodeData extends Record<string, unknown> {
   depth: number;
   childCount: number;
   connectionCount: number;
+  hiddenDescendantCount?: number;
   singleSelected: boolean;
   isFocusTarget: boolean;
+  isStudyMasked?: boolean;
+  isReadOnly?: boolean;
   onToggleFocus: (id: string) => void;
+  onAiExpand?: (id: string) => void;
+  onRevealStudy?: (id: string) => void;
 }
 
 export type MindFlowNode = Node<MindFlowNodeData, 'mindNode'>;
 
 const HANDLE_CLS =
   '!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--nv-surface)] !bg-[var(--nv-accent)] opacity-0 transition-opacity group-hover/node:opacity-100 group-data-[selected=true]/node:opacity-100 hover:!scale-125';
+
+function nextNodeStatus(cur?: NodeStatus): NodeStatus {
+  if (!cur || cur === 'none') return 'todo';
+  if (cur === 'todo') return 'in-progress';
+  if (cur === 'in-progress') return 'done';
+  return 'none';
+}
 
 function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): React.ReactElement {
   const {
@@ -43,9 +62,14 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
     depth,
     childCount,
     connectionCount,
+    hiddenDescendantCount = 0,
     singleSelected,
     isFocusTarget,
+    isStudyMasked = false,
+    isReadOnly = false,
     onToggleFocus,
+    onAiExpand,
+    onRevealStudy,
   } = data;
   const t = useI18n();
   const isEditing = useGraphStore((s) => s.editingNodeId === id);
@@ -54,6 +78,7 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
   const addChildNode = useGraphStore((s) => s.addChildNode);
   const addSiblingNode = useGraphStore((s) => s.addSiblingNode);
   const deleteNodes = useGraphStore((s) => s.deleteNodes);
+  const toggleSubtreeCollapse = useGraphStore((s) => s.toggleSubtreeCollapse);
 
   const [draftTitle, setDraftTitle] = useState(node.title);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -88,10 +113,12 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
   const paddingClass = isRoot ? 'px-4 py-3.5' : depth <= 1 ? 'px-3.5 py-3' : 'px-3 py-2.5';
   const borderWidth = isRoot ? 2 : 1;
 
+  const nodeStatus = node.status ?? 'none';
+
   return (
     <>
       <NodeToolbar
-        isVisible={Boolean(selected && singleSelected && !isEditing)}
+        isVisible={Boolean(selected && singleSelected && !isEditing && !isReadOnly && !isStudyMasked)}
         position={Position.Top}
         offset={10}
       >
@@ -183,6 +210,19 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              onAiExpand?.(id);
+            }}
+            title="AI Expand"
+            aria-label="AI Expand"
+            className="flex h-7 w-7 items-center justify-center rounded-xl text-purple-400 transition hover:bg-purple-500/15"
+          >
+            <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
               deleteNodes([id]);
             }}
             title={t.canvas2d.quickDelete}
@@ -197,9 +237,19 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
       <div
         data-selected={selected ? 'true' : 'false'}
         data-root={isRoot ? 'true' : 'false'}
+        onClick={(e) => {
+          if (isStudyMasked) {
+            e.stopPropagation();
+            onRevealStudy?.(id);
+          }
+        }}
         onDoubleClick={(e) => {
           e.stopPropagation();
-          setEditingNodeId(id);
+          if (isStudyMasked) {
+            onRevealStudy?.(id);
+            return;
+          }
+          if (!isReadOnly) setEditingNodeId(id);
         }}
         style={{
           borderWidth,
@@ -253,7 +303,27 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
             </div>
           )}
 
-          <div className="flex items-start justify-between gap-1.5">
+          <div className={`flex items-start justify-between gap-1.5 ${isStudyMasked ? 'select-none blur-sm' : ''}`}>
+            {nodeStatus !== 'none' && !isEditing && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!isReadOnly) updateNode(id, { status: nextNodeStatus(node.status) });
+                }}
+                title={nodeStatus}
+                className="nodrag mt-0.5 shrink-0 transition hover:scale-110"
+              >
+                {nodeStatus === 'done' ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                ) : nodeStatus === 'in-progress' ? (
+                  <Clock3 className="h-4 w-4 text-amber-500" />
+                ) : (
+                  <Circle className="h-4 w-4 text-[var(--nv-text-muted)]" />
+                )}
+              </button>
+            )}
+
             {isEditing ? (
               <input
                 ref={inputRef}
@@ -277,25 +347,49 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
               <div
                 className={`min-w-0 flex-1 break-words leading-snug text-[var(--nv-text)] ${
                   isRoot ? 'text-[15px] font-bold' : depth <= 1 ? 'text-sm font-semibold' : 'text-[13px] font-semibold'
-                }`}
+                } ${nodeStatus === 'done' ? 'line-through decoration-emerald-500/60 opacity-80' : ''}`}
               >
+                {node.icon && <span className="mr-1.5 inline-block">{node.icon}</span>}
                 {node.title}
               </div>
             )}
 
-            {hasNotes && !isEditing && (
-              <span
-                title={t.canvas2d.hasNotesTitle}
-                className="mt-0.5 shrink-0 text-[var(--nv-text-muted)]"
-                aria-label={t.canvas2d.hasNotesAria}
-              >
-                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-              </span>
-            )}
+            <div className="flex shrink-0 items-center gap-1">
+              {node.url && !isEditing && (
+                <a
+                  href={node.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  title={node.url}
+                  className="nodrag mt-0.5 text-[var(--nv-accent)] opacity-80 hover:opacity-100"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              )}
+              {hasNotes && !isEditing && (
+                <span
+                  title={t.canvas2d.hasNotesTitle}
+                  className="mt-0.5 text-[var(--nv-text-muted)]"
+                  aria-label={t.canvas2d.hasNotesAria}
+                >
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              )}
+            </div>
           </div>
 
+          {isStudyMasked && !isEditing && (
+            <div className="mt-1.5 flex items-center justify-center">
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-amber-500">
+                <Eye className="h-3 w-3" aria-hidden="true" />
+                Click to reveal
+              </span>
+            </div>
+          )}
+
           {excerpt && !isEditing && (
-            <p className="mt-1 line-clamp-1 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
+            <p className={`mt-1 line-clamp-1 text-[11px] leading-relaxed text-[var(--nv-text-muted)] ${isStudyMasked ? 'select-none blur-sm' : ''}`}>
               {excerpt}
             </p>
           )}
@@ -344,20 +438,39 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
           )}
         </div>
 
-        {/* Quick add child node button */}
-        {!isEditing && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              addChildNode(id);
-            }}
-            title={t.toolbar.addChildTooltip}
-            aria-label={t.canvas2d.addChildAria(node.title)}
-            className="nodrag absolute -right-3 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--nv-border-strong)] bg-[var(--nv-surface)] text-[var(--nv-text-muted)] opacity-0 shadow-sm transition-all hover:border-[var(--nv-emerald)] hover:text-[var(--nv-emerald)] group-hover/node:opacity-100 group-data-[selected=true]/node:opacity-100"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+        {/* Subtree collapse/expand pill + Quick add child node button */}
+        {!isEditing && !isReadOnly && (
+          <div className="nodrag absolute -right-3 top-1/2 flex -translate-y-1/2 flex-col items-center gap-1">
+            {childCount > 0 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleSubtreeCollapse(id);
+                }}
+                title={node.collapsed ? 'Mở nhánh con' : 'Thu gọn nhánh con'}
+                className={`flex h-5 min-w-[22px] items-center justify-center rounded-full border px-1 font-mono text-[10px] font-bold shadow-sm transition ${
+                  node.collapsed
+                    ? 'border-sky-500 bg-sky-500 text-white'
+                    : 'border-[var(--nv-border-strong)] bg-[var(--nv-surface)] text-[var(--nv-text-muted)] opacity-0 hover:border-[var(--nv-accent)] hover:text-[var(--nv-accent)] group-hover/node:opacity-100 group-data-[selected=true]/node:opacity-100'
+                }`}
+              >
+                {node.collapsed ? `+${hiddenDescendantCount || childCount}` : <Minus className="h-3 w-3" />}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                addChildNode(id);
+              }}
+              title={t.toolbar.addChildTooltip}
+              aria-label={t.canvas2d.addChildAria(node.title)}
+              className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--nv-border-strong)] bg-[var(--nv-surface)] text-[var(--nv-text-muted)] opacity-0 shadow-sm transition-all hover:border-[var(--nv-emerald)] hover:text-[var(--nv-emerald)] group-hover/node:opacity-100 group-data-[selected=true]/node:opacity-100"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
         )}
       </div>
     </>

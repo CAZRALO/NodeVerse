@@ -5,7 +5,13 @@ import type {
   LocalUserRecord,
   SharedMindmapRecord,
 } from '../types/community';
-import type { EdgeData, GroupData, NodeData } from '../types/graph';
+import {
+  DEFAULT_BOARD_ID,
+  type BoardData,
+  type EdgeData,
+  type GroupData,
+  type NodeData,
+} from '../types/graph';
 
 interface MetaRecord {
   key: string;
@@ -13,6 +19,7 @@ interface MetaRecord {
 }
 
 class NexusMindDB extends Dexie {
+  boards!: Table<BoardData, string>;
   nodes!: Table<NodeData, string>;
   edges!: Table<EdgeData, string>;
   groups!: Table<GroupData, string>;
@@ -40,12 +47,65 @@ class NexusMindDB extends Dexie {
       forumComments: 'id, postId, authorId, createdAt',
       sharedMindmaps: 'id, &shareCode, ownerId, recipientEmail, recipientHandle, createdAt',
     });
+    this.version(3)
+      .stores({
+        boards: 'id, updatedAt, syncStatus',
+        nodes: 'id, boardId, groupId, updatedAt, syncStatus',
+        edges: 'id, boardId, sourceId, targetId, type, updatedAt, syncStatus',
+        groups: 'id, boardId, updatedAt, syncStatus',
+        meta: 'key',
+        users: 'id, &email, &handle',
+        forumPosts: 'id, authorId, category, createdAt, updatedAt',
+        forumComments: 'id, postId, authorId, createdAt',
+        sharedMindmaps: 'id, &shareCode, ownerId, recipientEmail, recipientHandle, createdAt',
+      })
+      .upgrade(async (tx) => {
+        const now = Date.now();
+        const boardsTable = tx.table<BoardData, string>('boards');
+        const existingDefault = await boardsTable.get(DEFAULT_BOARD_ID);
+        if (!existingDefault) {
+          await boardsTable.put({
+            id: DEFAULT_BOARD_ID,
+            name: 'NodeVerse Workspace',
+            color: '#38BDF8',
+            icon: '🧠',
+            createdAt: now,
+            updatedAt: now,
+            syncStatus: 'dirty',
+          });
+        }
+        await tx
+          .table<NodeData, string>('nodes')
+          .toCollection()
+          .modify((n) => {
+            if (!n.boardId) n.boardId = DEFAULT_BOARD_ID;
+          });
+        await tx
+          .table<EdgeData, string>('edges')
+          .toCollection()
+          .modify((e) => {
+            if (!e.boardId) e.boardId = DEFAULT_BOARD_ID;
+          });
+        await tx
+          .table<GroupData, string>('groups')
+          .toCollection()
+          .modify((g) => {
+            if (!g.boardId) g.boardId = DEFAULT_BOARD_ID;
+          });
+      });
   }
 }
 
 export const localDb = new NexusMindDB();
 
-export async function loadActiveGraph(): Promise<{
+export async function loadActiveBoards(): Promise<BoardData[]> {
+  const all = await localDb.boards.toArray();
+  return all
+    .filter((b) => b.syncStatus !== 'deleted')
+    .sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export async function loadActiveGraph(boardId?: string): Promise<{
   nodes: NodeData[];
   edges: EdgeData[];
   groups: GroupData[];
@@ -56,24 +116,72 @@ export async function loadActiveGraph(): Promise<{
     localDb.groups.toArray(),
   ]);
 
+  const matchesBoard = (itemBoardId?: string) =>
+    !boardId || (itemBoardId ?? DEFAULT_BOARD_ID) === boardId;
+
   return {
-    nodes: allNodes.filter((n) => n.syncStatus !== 'deleted'),
-    edges: allEdges.filter((e) => e.syncStatus !== 'deleted'),
-    groups: allGroups.filter((g) => g.syncStatus !== 'deleted'),
+    nodes: allNodes.filter((n) => n.syncStatus !== 'deleted' && matchesBoard(n.boardId)),
+    edges: allEdges.filter((e) => e.syncStatus !== 'deleted' && matchesBoard(e.boardId)),
+    groups: allGroups.filter((g) => g.syncStatus !== 'deleted' && matchesBoard(g.boardId)),
   };
 }
 
-export async function loadAllLocalRecords(): Promise<{
+export async function loadAllActiveAcrossBoards(): Promise<{
+  boards: BoardData[];
   nodes: NodeData[];
   edges: EdgeData[];
   groups: GroupData[];
 }> {
-  const [nodes, edges, groups] = await Promise.all([
+  const [allBoards, allNodes, allEdges, allGroups] = await Promise.all([
+    localDb.boards.toArray(),
     localDb.nodes.toArray(),
     localDb.edges.toArray(),
     localDb.groups.toArray(),
   ]);
-  return { nodes, edges, groups };
+
+  return {
+    boards: allBoards
+      .filter((b) => b.syncStatus !== 'deleted')
+      .sort((a, b) => a.createdAt - b.createdAt),
+    nodes: allNodes
+      .filter((n) => n.syncStatus !== 'deleted')
+      .map((n) => ({ ...n, boardId: n.boardId ?? DEFAULT_BOARD_ID })),
+    edges: allEdges
+      .filter((e) => e.syncStatus !== 'deleted')
+      .map((e) => ({ ...e, boardId: e.boardId ?? DEFAULT_BOARD_ID })),
+    groups: allGroups
+      .filter((g) => g.syncStatus !== 'deleted')
+      .map((g) => ({ ...g, boardId: g.boardId ?? DEFAULT_BOARD_ID })),
+  };
+}
+
+export async function loadAllLocalRecords(): Promise<{
+  boards: BoardData[];
+  nodes: NodeData[];
+  edges: EdgeData[];
+  groups: GroupData[];
+}> {
+  const [boards, nodes, edges, groups] = await Promise.all([
+    localDb.boards.toArray(),
+    localDb.nodes.toArray(),
+    localDb.edges.toArray(),
+    localDb.groups.toArray(),
+  ]);
+  return { boards, nodes, edges, groups };
+}
+
+export async function upsertBoardLocal(board: BoardData): Promise<void> {
+  await localDb.boards.put(board);
+}
+
+export async function upsertBoardsLocal(boards: BoardData[]): Promise<void> {
+  if (boards.length === 0) return;
+  await localDb.boards.bulkPut(boards);
+}
+
+export async function deleteBoardsLocal(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await localDb.boards.bulkDelete(ids);
 }
 
 export async function upsertNodeLocal(node: NodeData): Promise<void> {
@@ -131,18 +239,64 @@ export async function replaceAllLocal(
   });
 }
 
+export async function replaceBoardLocal(
+  boardId: string,
+  nodes: NodeData[],
+  edges: EdgeData[],
+  groups: GroupData[],
+): Promise<void> {
+  await localDb.transaction('rw', localDb.nodes, localDb.edges, localDb.groups, async () => {
+    const [existingNodes, existingEdges, existingGroups] = await Promise.all([
+      localDb.nodes.toArray(),
+      localDb.edges.toArray(),
+      localDb.groups.toArray(),
+    ]);
+    const oldNodeIds = existingNodes
+      .filter((n) => (n.boardId ?? DEFAULT_BOARD_ID) === boardId)
+      .map((n) => n.id);
+    const oldEdgeIds = existingEdges
+      .filter((e) => (e.boardId ?? DEFAULT_BOARD_ID) === boardId)
+      .map((e) => e.id);
+    const oldGroupIds = existingGroups
+      .filter((g) => (g.boardId ?? DEFAULT_BOARD_ID) === boardId)
+      .map((g) => g.id);
+
+    await Promise.all([
+      oldNodeIds.length > 0 ? localDb.nodes.bulkDelete(oldNodeIds) : Promise.resolve(),
+      oldEdgeIds.length > 0 ? localDb.edges.bulkDelete(oldEdgeIds) : Promise.resolve(),
+      oldGroupIds.length > 0 ? localDb.groups.bulkDelete(oldGroupIds) : Promise.resolve(),
+    ]);
+    if (nodes.length > 0) await localDb.nodes.bulkPut(nodes);
+    if (edges.length > 0) await localDb.edges.bulkPut(edges);
+    if (groups.length > 0) await localDb.groups.bulkPut(groups);
+  });
+}
+
 export async function seedStarterGraphIfNeeded(): Promise<void> {
+  const now = Date.now();
+  const boardCount = await localDb.boards.count();
+  if (boardCount === 0) {
+    await localDb.boards.put({
+      id: DEFAULT_BOARD_ID,
+      name: 'NodeVerse Workspace',
+      color: '#38BDF8',
+      icon: '🧠',
+      createdAt: now,
+      updatedAt: now,
+      syncStatus: 'dirty',
+    });
+  }
+
   const seeded = await localDb.meta.get('starter_seeded');
   const existingCount = await localDb.nodes.count();
   if (seeded || existingCount > 0) return;
-
-  const now = Date.now();
   const groupCoreId = 'grp-core';
   const groupKnowledgeId = 'grp-knowledge';
 
   const groups: GroupData[] = [
     {
       id: groupCoreId,
+      boardId: DEFAULT_BOARD_ID,
       name: 'Ý tưởng cốt lõi',
       color: '#38BDF8',
       collapsed: false,
@@ -153,6 +307,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: groupKnowledgeId,
+      boardId: DEFAULT_BOARD_ID,
       name: 'Kiến thức liên kết',
       color: '#A855F7',
       collapsed: false,
@@ -166,6 +321,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
   const nodes: NodeData[] = [
     {
       id: 'node-root',
+      boardId: DEFAULT_BOARD_ID,
       title: 'NodeVerse',
       description:
         '# Hệ thống Tư duy Đa chiều\n- **2D Mindmap** thao tác nhanh bằng phím tắt\n- **3D Graph** trực quan hóa mối quan hệ chéo\n- **Local-first** lưu ngay vào IndexedDB',
@@ -179,6 +335,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'node-mindmap',
+      boardId: DEFAULT_BOARD_ID,
       title: 'Sơ đồ Tư duy 2D',
       description: 'Nhấn `Tab` để thêm nhánh con hoặc `Enter` để tạo nhánh ngang cấp.',
       color: '#38BDF8',
@@ -191,6 +348,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'node-shortcuts',
+      boardId: DEFAULT_BOARD_ID,
       title: 'Phím tắt & Thao tác nhanh',
       description: '- Double-click vùng trống để tạo node\n- Kéo dây nối giữa 2 node bất kỳ',
       color: '#38BDF8',
@@ -203,6 +361,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'node-grouping',
+      boardId: DEFAULT_BOARD_ID,
       title: 'Gom nhóm & Thu gọn',
       description: 'Giữ `Shift` + kéo chuột hoặc bật **Lasso** để gom nhóm các node.',
       color: '#14B8A6',
@@ -215,6 +374,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'node-3d-graph',
+      boardId: DEFAULT_BOARD_ID,
       title: 'Đồ thị Quan hệ 3D',
       description: 'Chuyển sang **3D View** để xem cấu trúc lực và tập trung vào cụm liên kết.',
       color: '#A855F7',
@@ -227,6 +387,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'node-crosslink',
+      boardId: DEFAULT_BOARD_ID,
       title: 'Móc nối chéo (n-n)',
       description: 'Cho phép gán nhãn mối quan hệ, đổi chiều mũi tên và kiểu nét đứt.',
       color: '#EC4899',
@@ -239,6 +400,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'node-sync',
+      boardId: DEFAULT_BOARD_ID,
       title: 'Đồng bộ Đa nền tảng',
       description: 'IndexedDB offline-first + Supabase Realtime cho **Windows** & **Android**.',
       color: '#F59E0B',
@@ -254,6 +416,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
   const edges: EdgeData[] = [
     {
       id: 'edge-1',
+      boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-root',
       targetId: 'node-mindmap',
       type: 'hierarchy',
@@ -264,6 +427,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'edge-2',
+      boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-mindmap',
       targetId: 'node-shortcuts',
       type: 'hierarchy',
@@ -274,6 +438,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'edge-3',
+      boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-mindmap',
       targetId: 'node-grouping',
       type: 'hierarchy',
@@ -284,6 +449,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'edge-4',
+      boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-root',
       targetId: 'node-3d-graph',
       type: 'hierarchy',
@@ -294,6 +460,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'edge-5',
+      boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-3d-graph',
       targetId: 'node-crosslink',
       type: 'hierarchy',
@@ -304,6 +471,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'edge-6',
+      boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-root',
       targetId: 'node-sync',
       type: 'hierarchy',
@@ -314,6 +482,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'edge-cross-1',
+      boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-grouping',
       targetId: 'node-3d-graph',
       label: 'tạo cụm lực',
@@ -325,6 +494,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'edge-cross-2',
+      boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-crosslink',
       targetId: 'node-mindmap',
       label: 'mở rộng cấu trúc',
@@ -336,6 +506,7 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     },
     {
       id: 'edge-cross-3',
+      boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-sync',
       targetId: 'node-3d-graph',
       label: 'dùng chung dữ liệu',

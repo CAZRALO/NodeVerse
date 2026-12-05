@@ -3,6 +3,7 @@ import {
   Box,
   Cloud,
   CloudOff,
+  Command,
   Download,
   HelpCircle,
   Languages,
@@ -15,6 +16,7 @@ import {
   Share2,
   SlidersHorizontal,
   Sun,
+  Wand2,
   X,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/translations';
@@ -26,6 +28,7 @@ import { useSyncStore } from '../../store/useSyncStore';
 import { DRIVE_PROVIDER_IDS } from '../../types/cloud';
 import { useMediaQuery } from '../../utils/useMediaQuery';
 import { NodeVerseLogo } from '../ui/NodeVerseLogo';
+import { WorkspaceSwitcher } from '../ui/WorkspaceSwitcher';
 
 interface TopBarProps {
   onOpenExport: () => void;
@@ -33,6 +36,8 @@ interface TopBarProps {
   onOpenHelp: () => void;
   onOpenShare: () => void;
   onOpenAuth: () => void;
+  onOpenAi: () => void;
+  onOpenCommandPalette: () => void;
 }
 
 export function TopBar({
@@ -41,6 +46,8 @@ export function TopBar({
   onOpenHelp,
   onOpenShare,
   onOpenAuth,
+  onOpenAi,
+  onOpenCommandPalette,
 }: TopBarProps): React.ReactElement {
   const t = useI18n();
   const locale = useSettingsStore((s) => s.locale);
@@ -121,17 +128,18 @@ export function TopBar({
   return (
     <header className="pt-safe z-30 shrink-0 border-b border-[var(--nv-border)] bg-[var(--nv-chrome)] backdrop-blur-xl">
       <div className="flex h-14 items-center justify-between gap-2 px-3 lg:px-4">
-        {/* Brand */}
-        <div className="flex items-center gap-2.5">
+        {/* Brand + Workspace Switcher */}
+        <div className="flex items-center gap-2">
           <NodeVerseLogo className="h-8 w-8" />
-          <div className="leading-tight">
+          <div className="hidden leading-tight sm:block">
             <span className="font-mono-heading text-sm font-bold tracking-tight text-[var(--nv-text)]">
               {t.app.name}
             </span>
-            <span className="hidden text-[10px] text-[var(--nv-text-muted)] sm:block">
+            <span className="hidden text-[10px] text-[var(--nv-text-muted)] xl:block">
               {t.app.subtitle}
             </span>
           </div>
+          <WorkspaceSwitcher />
         </div>
 
         {/* 2D / 3D / Forum Switch */}
@@ -224,6 +232,30 @@ export function TopBar({
             }`}
           >
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          {/* Command Palette (Ctrl+K) */}
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            title="Command Palette (Ctrl+K)"
+            aria-label="Command Palette"
+            className="hidden h-8 items-center gap-1 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2 text-[11px] font-medium text-[var(--nv-text-muted)] transition hover:border-[var(--nv-border-strong)] hover:text-[var(--nv-text)] lg:inline-flex"
+          >
+            <Command className="h-3 w-3" aria-hidden="true" />
+            <span className="font-mono">K</span>
+          </button>
+
+          {/* AI Assistant */}
+          <button
+            type="button"
+            onClick={onOpenAi}
+            title={locale === 'vi' ? 'Trợ lý AI' : 'AI Assistant'}
+            aria-label={locale === 'vi' ? 'Trợ lý AI' : 'AI Assistant'}
+            className="inline-flex h-8 items-center gap-1 rounded-xl border border-purple-500/40 bg-purple-500/12 px-2 text-xs font-semibold text-purple-400 transition hover:bg-purple-500/20"
+          >
+            <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden xl:inline">AI</span>
           </button>
 
           {/* Language Switcher (VI / EN) */}

@@ -373,7 +373,7 @@ export function ForumView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void clonePostToWorkspace(post.id, 'replace', '2d')}
+                        onClick={() => void clonePostToWorkspace(post.id, 'new-board', '2d')}
                         className="inline-flex items-center justify-center gap-1 rounded-xl bg-sky-500/15 py-1.5 text-[11px] font-semibold text-[var(--nv-accent)] transition hover:bg-sky-500/25"
                       >
                         <Network className="h-3 w-3" aria-hidden="true" />
@@ -381,7 +381,7 @@ export function ForumView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void clonePostToWorkspace(post.id, 'replace', '3d')}
+                        onClick={() => void clonePostToWorkspace(post.id, 'new-board', '3d')}
                         className="inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-500/15 py-1.5 text-[11px] font-semibold text-[var(--nv-emerald)] transition hover:bg-emerald-500/25"
                       >
                         <Box className="h-3 w-3" aria-hidden="true" />
@@ -477,7 +477,7 @@ export function ForumView({
                 <button
                   type="button"
                   onClick={() => {
-                    void clonePostToWorkspace(activeDetailPost.id, 'replace', '2d');
+                    void clonePostToWorkspace(activeDetailPost.id, 'new-board', '2d');
                     setDetailPostId(null);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-600"
@@ -489,7 +489,7 @@ export function ForumView({
                 <button
                   type="button"
                   onClick={() => {
-                    void clonePostToWorkspace(activeDetailPost.id, 'replace', '3d');
+                    void clonePostToWorkspace(activeDetailPost.id, 'new-board', '3d');
                     setDetailPostId(null);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-600"

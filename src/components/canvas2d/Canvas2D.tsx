@@ -17,21 +17,31 @@ import {
 import {
   ChevronsDownUp,
   ChevronsUpDown,
+  CopyPlus,
   CornerDownRight,
   Crosshair,
+  Eye,
+  GraduationCap,
   Grid3X3,
+  RotateCcw,
+  Shield,
   Spline,
+  Tag,
+  X,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH } from '../../types/graph';
 import {
+  computeHiddenBySubtreeCollapse,
   computeNodeHierarchyMeta,
   computeSmartHandles,
   pointInPolygon,
 } from '../../utils/graphGeometry';
 import { useMediaQuery } from '../../utils/useMediaQuery';
+import { PresentationHud } from '../ui/PresentationHud';
+import { CanvasContextMenu, type ContextMenuTarget } from './CanvasContextMenu';
 import { GroupNode, type GroupFlowNode } from './GroupNode';
 import { MindNode, type MindFlowNode } from './MindNode';
 import { MultiSelectBar } from './MultiSelectBar';
@@ -66,8 +76,14 @@ const ZoomBadge = memo(function ZoomBadge({
   );
 });
 
-export function Canvas2D(): React.ReactElement {
+export function Canvas2D({
+  onOpenAiExpand,
+}: {
+  onOpenAiExpand?: (nodeId: string) => void;
+} = {}): React.ReactElement {
   const t = useI18n();
+  const locale = useSettingsStore((s) => s.locale);
+  const isVi = locale === 'vi';
   const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
   const edgeCurveStyle = useSettingsStore((s) => s.edgeCurveStyle);
   const canvasGridStyle = useSettingsStore((s) => s.canvasGridStyle);
@@ -83,13 +99,21 @@ export function Canvas2D(): React.ReactElement {
   const editingNodeId = useGraphStore((s) => s.editingNodeId);
   const lassoMode = useGraphStore((s) => s.lassoMode);
   const searchQuery = useGraphStore((s) => s.searchQuery);
+  const activeTagFilter = useGraphStore((s) => s.activeTagFilter);
   const fitViewTrigger = useGraphStore((s) => s.fitViewTrigger);
+  const readOnlyPreview = useGraphStore((s) => s.readOnlyPreview);
+  const presentationMode = useGraphStore((s) => s.presentationMode);
+  const presentationOrder = useGraphStore((s) => s.presentationOrder);
+  const presentationIndex = useGraphStore((s) => s.presentationIndex);
+  const studyMode = useGraphStore((s) => s.studyMode);
+  const revealedStudyNodeIds = useGraphStore((s) => s.revealedStudyNodeIds);
 
   const addNode = useGraphStore((s) => s.addNode);
   const addChildNode = useGraphStore((s) => s.addChildNode);
   const addSiblingNode = useGraphStore((s) => s.addSiblingNode);
   const moveNodes = useGraphStore((s) => s.moveNodes);
   const commitNodePositions = useGraphStore((s) => s.commitNodePositions);
+  const captureDragSnapshot = useGraphStore((s) => s.captureDragSnapshot);
   const deleteNodes = useGraphStore((s) => s.deleteNodes);
   const addEdge = useGraphStore((s) => s.addEdge);
   const deleteEdge = useGraphStore((s) => s.deleteEdge);
@@ -104,15 +128,28 @@ export function Canvas2D(): React.ReactElement {
   const clearSelection = useGraphStore((s) => s.clearSelection);
   const setEditingNodeId = useGraphStore((s) => s.setEditingNodeId);
   const setLassoMode = useGraphStore((s) => s.setLassoMode);
+  const setActiveTagFilter = useGraphStore((s) => s.setActiveTagFilter);
+  const undo = useGraphStore((s) => s.undo);
+  const redo = useGraphStore((s) => s.redo);
+  const copySelectedNodes = useGraphStore((s) => s.copySelectedNodes);
+  const pasteClipboard = useGraphStore((s) => s.pasteClipboard);
+  const duplicateNodes = useGraphStore((s) => s.duplicateNodes);
+  const exitReadOnlyPreview = useGraphStore((s) => s.exitReadOnlyPreview);
+  const cloneReadOnlyPreviewToNewBoard = useGraphStore((s) => s.cloneReadOnlyPreviewToNewBoard);
+  const toggleStudyMode = useGraphStore((s) => s.toggleStudyMode);
+  const toggleRevealStudyNode = useGraphStore((s) => s.toggleRevealStudyNode);
+  const revealAllStudyNodes = useGraphStore((s) => s.revealAllStudyNodes);
+  const resetStudyReveal = useGraphStore((s) => s.resetStudyReveal);
   const announce = useGraphStore((s) => s.announce);
 
-  const { screenToFlowPosition, fitView } = useReactFlow();
+  const { screenToFlowPosition, fitView, setCenter } = useReactFlow();
   const { isMobile } = useMediaQuery();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }>>([]);
   const [focusNeighborhood, setFocusNeighborhood] = useState(false);
+  const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
   const lassoPointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const isDrawingLassoRef = useRef(false);
 
@@ -125,7 +162,40 @@ export function Canvas2D(): React.ReactElement {
     return () => cancelAnimationFrame(timer);
   }, [fitViewTrigger, fitView, viewMode]);
 
+  // Smoothly pan & zoom to active node during Presentation Mode
+  useEffect(() => {
+    if (!presentationMode || viewMode !== '2d' || presentationOrder.length === 0) return;
+    const targetId = presentationOrder[presentationIndex];
+    const node = nodes.find((n) => n.id === targetId);
+    if (!node) return;
+    void setCenter(
+      node.position2D.x + DEFAULT_NODE_WIDTH / 2,
+      node.position2D.y + DEFAULT_NODE_HEIGHT / 2,
+      { zoom: 1.15, duration: 500 },
+    );
+  }, [presentationMode, presentationIndex, presentationOrder, nodes, viewMode, setCenter]);
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
+  const revealedStudySet = useMemo(() => new Set(revealedStudyNodeIds), [revealedStudyNodeIds]);
+
+  const allBoardTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of nodes) {
+      for (const tag of n.tags) {
+        const clean = tag.trim();
+        if (!clean) continue;
+        counts.set(clean, (counts.get(clean) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12);
+  }, [nodes]);
+
+  const { hiddenNodeIds: subtreeHiddenIds, hiddenCounts: subtreeHiddenCounts } = useMemo(
+    () => computeHiddenBySubtreeCollapse(nodes, edges),
+    [nodes, edges],
+  );
 
   const collapsedGroupIds = useMemo(
     () => new Set(groups.filter((g) => g.collapsed).map((g) => g.id)),
@@ -196,15 +266,24 @@ export function Canvas2D(): React.ReactElement {
     }));
 
     const visibleMindNodes: MindFlowNode[] = nodes
-      .filter((n) => !(n.groupId && collapsedGroupIds.has(n.groupId)))
+      .filter((n) => !(n.groupId && collapsedGroupIds.has(n.groupId)) && !subtreeHiddenIds.has(n.id))
       .map((node) => {
-        const matches =
+        const matchesQuery =
           normalizedQuery.length > 0 &&
           (node.title.toLowerCase().includes(normalizedQuery) ||
             (node.description ?? '').toLowerCase().includes(normalizedQuery) ||
             node.tags.some((t) => t.toLowerCase().includes(normalizedQuery)));
 
-        const dimmedBySearch = normalizedQuery.length > 0 && !matches;
+        const matchesTag =
+          !activeTagFilter ||
+          node.tags.some((t) => t.toLowerCase() === activeTagFilter.toLowerCase());
+
+        const matches =
+          (normalizedQuery.length > 0 && matchesQuery) ||
+          (Boolean(activeTagFilter) && matchesTag);
+
+        const dimmedBySearch = normalizedQuery.length > 0 && !matchesQuery;
+        const dimmedByTag = Boolean(activeTagFilter) && !matchesTag;
         const dimmedByFocus = focusActive && !focusNodeSet.has(node.id);
         const meta = hierarchyMetaMap.get(node.id) ?? {
           isRoot: false,
@@ -212,6 +291,7 @@ export function Canvas2D(): React.ReactElement {
           childCount: 0,
           connectionCount: 0,
         };
+        const isStudyMasked = studyMode && !meta.isRoot && !revealedStudySet.has(node.id);
 
         return {
           id: node.id,
@@ -222,14 +302,19 @@ export function Canvas2D(): React.ReactElement {
           data: {
             node,
             isSearchMatch: matches,
-            isDimmed: dimmedBySearch || dimmedByFocus,
+            isDimmed: dimmedBySearch || dimmedByTag || dimmedByFocus,
             isRoot: meta.isRoot,
             depth: meta.depth,
             childCount: meta.childCount,
             connectionCount: meta.connectionCount,
+            hiddenDescendantCount: subtreeHiddenCounts.get(node.id) ?? 0,
             singleSelected: singleSelectedId === node.id,
             isFocusTarget: focusActive && singleSelectedId === node.id,
+            isStudyMasked,
+            isReadOnly: Boolean(readOnlyPreview),
             onToggleFocus: handleToggleFocusOnNode,
+            onAiExpand: onOpenAiExpand,
+            onRevealStudy: toggleRevealStudyNode,
           },
         };
       });
@@ -240,14 +325,22 @@ export function Canvas2D(): React.ReactElement {
     nodes,
     groupMemberCounts,
     collapsedGroupIds,
+    subtreeHiddenIds,
+    subtreeHiddenCounts,
     selectedGroupId,
     selectedNodeSet,
     normalizedQuery,
+    activeTagFilter,
     focusActive,
     focusNodeSet,
     hierarchyMetaMap,
     singleSelectedId,
+    studyMode,
+    revealedStudySet,
+    readOnlyPreview,
     handleToggleFocusOnNode,
+    onOpenAiExpand,
+    toggleRevealStudyNode,
   ]);
 
   const flowEdges = useMemo<RelationFlowEdge[]>(() => {
@@ -256,6 +349,7 @@ export function Canvas2D(): React.ReactElement {
       const srcNode = nodeById.get(edge.sourceId);
       const tgtNode = nodeById.get(edge.targetId);
       if (!srcNode || !tgtNode) continue;
+      if (subtreeHiddenIds.has(srcNode.id) || subtreeHiddenIds.has(tgtNode.id)) continue;
 
       const srcCollapsedGroup =
         srcNode.groupId && collapsedGroupIds.has(srcNode.groupId)
@@ -332,6 +426,7 @@ export function Canvas2D(): React.ReactElement {
     nodeById,
     groupById,
     collapsedGroupIds,
+    subtreeHiddenIds,
     selectedEdgeId,
     focusActive,
     focusEdgeSet,
@@ -495,6 +590,40 @@ export function Canvas2D(): React.ReactElement {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedNodeIds.length > 0) {
+        e.preventDefault();
+        copySelectedNodes();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        pasteClipboard();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && selectedNodeIds.length > 0) {
+        e.preventDefault();
+        duplicateNodes(selectedNodeIds);
+        return;
+      }
+
       if (e.key === 'Tab' && selectedNodeIds.length === 1) {
         e.preventDefault();
         addChildNode(selectedNodeIds[0]);
@@ -557,6 +686,11 @@ export function Canvas2D(): React.ReactElement {
     createGroupFromSelection,
     setLassoMode,
     clearSelection,
+    undo,
+    redo,
+    copySelectedNodes,
+    pasteClipboard,
+    duplicateNodes,
   ]);
 
   // Lasso pointer handlers (use lassoPointsRef to avoid stale state during fast touch strokes)
@@ -630,20 +764,56 @@ export function Canvas2D(): React.ReactElement {
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={handleNodesChange}
+        onNodeDragStart={() => captureDragSnapshot()}
         onNodeDragStop={handleNodeDragStop}
         onSelectionChange={handleSelectionChange}
         onConnect={handleConnect}
-        onPaneClick={handlePaneClick}
+        onPaneClick={(e) => {
+          setContextMenu(null);
+          handlePaneClick(e);
+        }}
+        onPaneContextMenu={(e) => {
+          e.preventDefault();
+          setContextMenu({
+            kind: 'pane',
+            x: e.clientX,
+            y: e.clientY,
+            flowPos: screenToFlowPosition({ x: e.clientX, y: e.clientY }),
+          });
+        }}
         onNodeClick={(_e, node) => {
+          setContextMenu(null);
           if (node.id.startsWith('group-')) {
             selectGroup(node.id.slice('group-'.length), !isMobile);
           } else {
             selectSingleNode(node.id, !isMobile);
           }
         }}
+        onNodeContextMenu={(e, node) => {
+          e.preventDefault();
+          if (node.id.startsWith('group-')) return;
+          setContextMenu({
+            kind: 'node',
+            x: e.clientX,
+            y: e.clientY,
+            nodeId: node.id,
+          });
+        }}
         onEdgeClick={(_e, edge) => {
+          setContextMenu(null);
           selectEdge(edge.id, true);
         }}
+        onEdgeContextMenu={(e, edge) => {
+          e.preventDefault();
+          setContextMenu({
+            kind: 'edge',
+            x: e.clientX,
+            y: e.clientY,
+            edgeId: edge.id,
+          });
+        }}
+        nodesDraggable={!readOnlyPreview}
+        nodesConnectable={!readOnlyPreview}
         connectionMode={ConnectionMode.Loose}
         zoomOnDoubleClick={false}
         selectionOnDrag={false}
@@ -780,10 +950,115 @@ export function Canvas2D(): React.ReactElement {
         </div>
       )}
 
-      <MultiSelectBar />
+      {/* Tag Filter Bar */}
+      {!lassoMode && allBoardTags.length > 0 && (
+        <div className="pointer-events-auto absolute left-3 top-14 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-1 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)]/90 px-2 py-1 shadow-sm backdrop-blur-md">
+          <Tag className="h-3 w-3 shrink-0 text-[var(--nv-text-muted)]" aria-hidden="true" />
+          {allBoardTags.map(([tag, count]) => {
+            const active = activeTagFilter?.toLowerCase() === tag.toLowerCase();
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => setActiveTagFilter(active ? null : tag)}
+                className={`rounded-lg px-2 py-0.5 font-mono text-[10px] transition ${
+                  active
+                    ? 'bg-sky-500 font-semibold text-white'
+                    : 'bg-[var(--nv-muted)] text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]'
+                }`}
+              >
+                #{tag} <span className="opacity-65">{count}</span>
+              </button>
+            );
+          })}
+          {activeTagFilter && (
+            <button
+              type="button"
+              onClick={() => setActiveTagFilter(null)}
+              aria-label="Clear tag filter"
+              className="rounded-md p-0.5 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Read-Only Preview Banner */}
+      {readOnlyPreview && (
+        <div className="pointer-events-auto absolute right-3 top-3 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/40 bg-[var(--nv-chrome)] px-3 py-2 text-xs shadow-xl backdrop-blur-xl">
+          <Shield className="h-4 w-4 text-amber-500" aria-hidden="true" />
+          <div className="min-w-0">
+            <span className="font-semibold text-[var(--nv-text)]">{readOnlyPreview.title}</span>
+            <span className="ml-1.5 text-[11px] text-[var(--nv-text-muted)]">
+              ({isVi ? 'Chỉ xem' : 'Read-only'} · @{readOnlyPreview.authorHandle})
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void cloneReadOnlyPreviewToNewBoard()}
+            className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-600"
+          >
+            <CopyPlus className="h-3 w-3" />
+            {isVi ? 'Lưu thành bảng mới' : 'Save as New Board'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void exitReadOnlyPreview()}
+            className="rounded-xl border border-[var(--nv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)]"
+          >
+            {isVi ? 'Thoát xem' : 'Exit'}
+          </button>
+        </div>
+      )}
+
+      {/* Study Mode HUD */}
+      {studyMode && (
+        <div className="pointer-events-auto absolute bottom-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-amber-500/40 bg-[var(--nv-chrome)] px-3.5 py-2 text-xs shadow-xl backdrop-blur-xl">
+          <GraduationCap className="h-4 w-4 text-amber-500" aria-hidden="true" />
+          <span className="font-semibold text-[var(--nv-text)]">
+            {isVi ? 'Ôn tập:' : 'Study:'} {revealedStudyNodeIds.length}/{nodes.length}
+          </span>
+          <button
+            type="button"
+            onClick={revealAllStudyNodes}
+            className="inline-flex items-center gap-1 rounded-xl bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-500 hover:bg-amber-500/25"
+          >
+            <Eye className="h-3 w-3" />
+            {isVi ? 'Mở tất cả' : 'Reveal all'}
+          </button>
+          <button
+            type="button"
+            onClick={resetStudyReveal}
+            className="inline-flex items-center gap-1 rounded-xl border border-[var(--nv-border)] px-2 py-1 text-[11px] text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)]"
+          >
+            <RotateCcw className="h-3 w-3" />
+            {isVi ? 'Ẩn lại' : 'Reset'}
+          </button>
+          <button
+            type="button"
+            onClick={toggleStudyMode}
+            className="rounded-xl p-1 text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)]"
+            aria-label={isVi ? 'Thoát ôn tập' : 'Exit study mode'}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {!readOnlyPreview && <MultiSelectBar />}
+
+      <PresentationHud />
+
+      <CanvasContextMenu
+        target={contextMenu}
+        onClose={() => setContextMenu(null)}
+        onFitView={() => void fitView({ padding: 0.18, duration: 300 })}
+        onOpenAiExpand={onOpenAiExpand}
+      />
 
       {/* Quick canvas hint */}
-      {!lassoMode && (
+      {!lassoMode && !presentationMode && !studyMode && (
         <div className="pointer-events-none absolute bottom-3 left-1/2 hidden -translate-x-1/2 rounded-full border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-3.5 py-1 text-[11px] text-[var(--nv-text-muted)] shadow-sm backdrop-blur-md lg:block">
           {t.canvas2d.hint}
         </div>

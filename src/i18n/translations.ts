@@ -816,6 +816,9 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     shortcutsModal: {
       title: 'Phím tắt & Hướng dẫn nhanh',
       items: [
+        { key: 'Ctrl / Cmd + K', desc: 'Mở Bảng lệnh nhanh (tìm node, chuyển bảng, chạy lệnh)' },
+        { key: 'Ctrl / Cmd + Z / Shift+Z', desc: 'Hoàn tác (Undo) / Làm lại (Redo)' },
+        { key: 'Ctrl / Cmd + C / V / D', desc: 'Sao chép / Dán / Nhân bản các node đang chọn' },
         { key: 'Double-click / Double-tap', desc: 'Tạo nhanh node mới tại vị trí trỏ chuột trên canvas' },
         { key: 'Double-click Node', desc: 'Chỉnh sửa tiêu đề trực tiếp tại chỗ (Inline Edit)' },
         { key: 'Tab', desc: 'Tạo node con mới và tự động nối dây nhánh Mindmap' },
@@ -824,7 +827,8 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
         { key: 'Shift + Kéo chuột', desc: 'Chọn nhiều node cùng lúc để gom nhóm' },
         { key: 'Ctrl / Cmd + G', desc: 'Gom các node đang chọn thành một Nhóm (Group)' },
         { key: 'F2', desc: 'Sửa tên node đang chọn' },
-        { key: 'Esc', desc: 'Thoát chế độ Lasso / Hủy sửa tên / Bỏ chọn' },
+        { key: '← / → / Space', desc: 'Điều hướng slide khi đang ở Chế độ Trình chiếu' },
+        { key: 'Esc', desc: 'Thoát Lasso / Trình chiếu / Hủy sửa tên / Bỏ chọn' },
       ],
       footer:
         'Dữ liệu được lưu tức thì vào IndexedDB (hoạt động không cần mạng) và tự động đồng bộ qua Supabase Realtime khi đăng nhập.',
@@ -1334,6 +1338,9 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     shortcutsModal: {
       title: 'Shortcuts & Quick Guide',
       items: [
+        { key: 'Ctrl / Cmd + K', desc: 'Open Command Palette (jump to nodes, boards, actions)' },
+        { key: 'Ctrl / Cmd + Z / Shift+Z', desc: 'Undo / Redo graph changes' },
+        { key: 'Ctrl / Cmd + C / V / D', desc: 'Copy / Paste / Duplicate selected nodes' },
         { key: 'Double-click / Double-tap', desc: 'Quickly create a new node at cursor position' },
         { key: 'Double-click Node', desc: 'Edit node title inline immediately' },
         { key: 'Tab', desc: 'Create a child node connected as a Mindmap branch' },
@@ -1342,7 +1349,8 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
         { key: 'Shift + Drag', desc: 'Select multiple nodes at once for grouping' },
         { key: 'Ctrl / Cmd + G', desc: 'Group selected nodes into a container' },
         { key: 'F2', desc: 'Rename selected node' },
-        { key: 'Esc', desc: 'Exit Lasso mode / Cancel rename / Clear selection' },
+        { key: '← / → / Space', desc: 'Navigate slides during Presentation Mode' },
+        { key: 'Esc', desc: 'Exit Lasso / Presentation / Cancel rename / Clear selection' },
       ],
       footer:
         'All changes save immediately to IndexedDB (works offline) and sync automatically via Supabase Realtime when signed in.',

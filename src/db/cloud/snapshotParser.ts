@@ -1,5 +1,7 @@
 import type { CloudSyncSnapshot } from '../../types/cloud';
+import type { BoardData } from '../../types/graph';
 import { parseAndValidateGraphJson } from '../../utils/exportImport';
+import { sanitizeHexColor } from '../../utils/validation';
 
 export function parseCloudSnapshotText(rawText: string): CloudSyncSnapshot | null {
   if (!rawText || !rawText.trim()) return null;
@@ -10,13 +12,23 @@ export function parseCloudSnapshotText(rawText: string): CloudSyncSnapshot | nul
 
   let syncedAt = Date.now();
   let deviceId = 'remote';
+  let rawBoards: Array<Partial<BoardData>> = [];
   try {
-    const rawObj = JSON.parse(rawText) as { syncedAt?: unknown; deviceId?: unknown };
+    const rawObj = JSON.parse(rawText) as {
+      syncedAt?: unknown;
+      deviceId?: unknown;
+      boards?: unknown;
+    };
     if (typeof rawObj.syncedAt === 'number' && Number.isFinite(rawObj.syncedAt)) {
       syncedAt = rawObj.syncedAt;
     }
     if (typeof rawObj.deviceId === 'string' && rawObj.deviceId.trim()) {
       deviceId = rawObj.deviceId.trim();
+    }
+    if (Array.isArray(rawObj.boards)) {
+      rawBoards = rawObj.boards.filter((b): b is Partial<BoardData> =>
+        Boolean(b && typeof b === 'object' && typeof (b as Partial<BoardData>).id === 'string'),
+      );
     }
   } catch {
     // ignore
@@ -24,11 +36,15 @@ export function parseCloudSnapshotText(rawText: string): CloudSyncSnapshot | nul
 
   // Restore deleted flags if present on raw JSON records so tombstones propagate across devices
   const rawRecord = JSON.parse(rawText) as {
+    boards?: Array<{ id?: string; syncStatus?: string }>;
     nodes?: Array<{ id?: string; syncStatus?: string }>;
     edges?: Array<{ id?: string; syncStatus?: string }>;
     groups?: Array<{ id?: string; syncStatus?: string }>;
   };
 
+  const deletedBoardIds = new Set(
+    (rawRecord.boards ?? []).filter((b) => b?.syncStatus === 'deleted' && b.id).map((b) => b.id!),
+  );
   const deletedNodeIds = new Set(
     (rawRecord.nodes ?? []).filter((n) => n?.syncStatus === 'deleted' && n.id).map((n) => n.id!),
   );
@@ -39,11 +55,23 @@ export function parseCloudSnapshotText(rawText: string): CloudSyncSnapshot | nul
     (rawRecord.groups ?? []).filter((g) => g?.syncStatus === 'deleted' && g.id).map((g) => g.id!),
   );
 
+  const boards: BoardData[] = rawBoards.map((b, idx) => ({
+    id: b.id!,
+    name: typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 80) : `Workspace ${idx + 1}`,
+    description: typeof b.description === 'string' ? b.description : '',
+    color: sanitizeHexColor(b.color, '#38BDF8'),
+    icon: typeof b.icon === 'string' ? b.icon : undefined,
+    createdAt: typeof b.createdAt === 'number' && Number.isFinite(b.createdAt) ? b.createdAt : syncedAt,
+    updatedAt: typeof b.updatedAt === 'number' && Number.isFinite(b.updatedAt) ? b.updatedAt : syncedAt,
+    syncStatus: deletedBoardIds.has(b.id!) ? 'deleted' : 'synced',
+  }));
+
   return {
     version: 1,
     app: 'nodeverse',
     syncedAt,
     deviceId,
+    boards: boards.length > 0 ? boards : undefined,
     nodes: parsedRes.payload.nodes.map((n) => ({
       ...n,
       syncStatus: deletedNodeIds.has(n.id) ? 'deleted' : 'synced',
