@@ -8,6 +8,7 @@ import {
   Link2,
   Send,
   Share2,
+  ShieldCheck,
   Trash2,
   UserCheck,
 } from 'lucide-react';
@@ -339,6 +340,12 @@ export function ShareModal({
                           className="h-2 w-2 rounded-full"
                         />
                         <span>@{u.handle}</span>
+                        {u.role === 'admin' && (
+                          <ShieldCheck
+                            className="h-3 w-3 text-indigo-500"
+                            aria-hidden="true"
+                          />
+                        )}
                       </button>
                     ))}
                   </div>

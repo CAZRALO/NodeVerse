@@ -10,12 +10,15 @@ import {
 } from '../db/cloud/cloudDriveSync';
 import { handleOAuthRedirectCallbackIfPresent } from '../db/cloud/oauthPkce';
 import {
+  clearSyncCursor,
   getCurrentUser,
   getSavedSupabaseConfig,
   getSupabaseClient,
   performTwoWaySync,
   saveSupabaseConfig,
   subscribeRealtimeChanges,
+  testSupabaseConnection,
+  type SupabaseDiagnosticResult,
 } from '../db/syncService';
 import { getTranslations } from '../i18n/translations';
 import {
@@ -62,6 +65,8 @@ interface SyncStoreState {
   lastSummary: string | null;
   config: SupabaseConfig;
   realtimeUnsub: (() => void) | null;
+  diagnostics: SupabaseDiagnosticResult | null;
+  checkingConnection: boolean;
 
   // Multi-cloud drive state
   activeProvider: CloudProviderId;
@@ -70,10 +75,12 @@ interface SyncStoreState {
 
   initSync: () => Promise<void>;
   updateConfig: (cfg: SupabaseConfig) => Promise<void>;
+  testConnection: () => Promise<SupabaseDiagnosticResult>;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
-  syncNow: () => Promise<void>;
+  syncNow: (options?: { fullSync?: boolean }) => Promise<void>;
+  forceFullSync: () => Promise<void>;
 
   // Multi-cloud drive actions
   setActiveProvider: (id: CloudProviderId) => void;
@@ -99,7 +106,15 @@ let realtimeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let listenersAttached = false;
 let syncInFlight = false;
 let syncPending = false;
+let pendingFullSync = false;
 let lastSyncCompletedAt = 0;
+let authListenerUnsub: (() => void) | null = null;
+
+function notifyAuthStoreRefresh(): void {
+  void import('./useAuthStore').then(({ useAuthStore }) => {
+    void useAuthStore.getState().initAuth();
+  });
+}
 
 const driveInFlight: Record<DriveProviderId, boolean> = {
   google_drive: false,
@@ -117,6 +132,43 @@ const drivePending: Record<DriveProviderId, boolean> = {
 export const useSyncStore = create<SyncStoreState>((set, get) => {
   const initialDrives = loadAllDriveConfigs();
   const initialConnected = DRIVE_PROVIDER_IDS.find((id) => Boolean(initialDrives[id].accessToken));
+  const initialSupabaseConfig = getSavedSupabaseConfig();
+
+  const attachSupabaseAuthListener = (scheduleRealtimeSync: () => void) => {
+    authListenerUnsub?.();
+    authListenerUnsub = null;
+    const client = getSupabaseClient();
+    if (!client || typeof client.auth.onAuthStateChange !== 'function') return;
+    const { data } = client.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        get().realtimeUnsub?.();
+        set({
+          userEmail: null,
+          userId: null,
+          realtimeUnsub: null,
+          syncState: get().config.url ? 'idle' : 'local',
+        });
+        notifyAuthStoreRefresh();
+      } else if (
+        (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') &&
+        session?.user
+      ) {
+        const uid = session.user.id;
+        if (get().userId !== uid) {
+          get().realtimeUnsub?.();
+          const unsub = subscribeRealtimeChanges(uid, scheduleRealtimeSync);
+          set({
+            userEmail: session.user.email ?? null,
+            userId: uid,
+            realtimeUnsub: unsub,
+            syncState: 'idle',
+          });
+          notifyAuthStoreRefresh();
+        }
+      }
+    });
+    authListenerUnsub = () => data.subscription.unsubscribe();
+  };
 
   const scheduleRealtimeSync = () => {
     if (Date.now() - lastSyncCompletedAt < 1200) return;
@@ -134,10 +186,15 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
     lastSyncedAt: null,
     lastError: null,
     lastSummary: null,
-    config: getSavedSupabaseConfig(),
+    config: initialSupabaseConfig,
     realtimeUnsub: null,
+    diagnostics: null,
+    checkingConnection: false,
 
-    activeProvider: initialConnected ?? 'google_drive',
+    activeProvider:
+      initialSupabaseConfig.url && initialSupabaseConfig.anonKey
+        ? 'supabase'
+        : initialConnected ?? 'google_drive',
     drives: initialDrives,
     driveStatuses: createInitialDriveStatuses(initialDrives),
 
@@ -154,8 +211,28 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
           set({ isOnline: false, syncState: 'offline' });
         };
 
+        const handleVisibilityChange = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            if (pushDebounceTimer) {
+              clearTimeout(pushDebounceTimer);
+              pushDebounceTimer = null;
+              if (get().isOnline) {
+                if (get().userId) void get().syncNow();
+                for (const id of DRIVE_PROVIDER_IDS) {
+                  if (get().drives[id].accessToken && get().drives[id].autoSync) {
+                    void get().syncDrive(id);
+                  }
+                }
+              }
+            }
+          }
+        };
+
         window.addEventListener('online', handleOnline);
         window.addEventListener('offline', handleOffline);
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', handleVisibilityChange);
+        }
       }
 
       registerGraphDirtyListener(() => {
@@ -169,6 +246,7 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
 
         if (pushDebounceTimer) clearTimeout(pushDebounceTimer);
         pushDebounceTimer = setTimeout(() => {
+          pushDebounceTimer = null;
           if (get().userId) void get().syncNow();
           for (const id of autoSyncDrives) {
             void get().syncDrive(id);
@@ -226,9 +304,13 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
       const cfg = getSavedSupabaseConfig();
       set({ config: cfg });
       if (!cfg.url || !cfg.anonKey) {
+        authListenerUnsub?.();
+        authListenerUnsub = null;
         set({ syncState: 'local' });
         return;
       }
+
+      attachSupabaseAuthListener(scheduleRealtimeSync);
 
       const user = await getCurrentUser();
       if (!user) {
@@ -254,14 +336,46 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
       saveSupabaseConfig(cfg);
       const saved = getSavedSupabaseConfig();
       get().realtimeUnsub?.();
+      authListenerUnsub?.();
+      authListenerUnsub = null;
       set({
         config: saved,
         userEmail: null,
         userId: null,
         realtimeUnsub: null,
         lastError: null,
+        diagnostics: null,
         syncState: saved.url && saved.anonKey ? (get().isOnline ? 'idle' : 'offline') : 'local',
       });
+      if (saved.url && saved.anonKey) {
+        attachSupabaseAuthListener(scheduleRealtimeSync);
+      }
+      notifyAuthStoreRefresh();
+    },
+
+    testConnection: async () => {
+      set({ checkingConnection: true });
+      try {
+        const result = await testSupabaseConnection();
+        set({ diagnostics: result, checkingConnection: false });
+        return result;
+      } catch (err) {
+        const fallback: SupabaseDiagnosticResult = {
+          ok: false,
+          configured: Boolean(get().config.url && get().config.anonKey),
+          reachable: false,
+          authenticated: Boolean(get().userId),
+          userEmail: get().userEmail,
+          schemaReady: false,
+          schemaVersion: null,
+          missingTables: [],
+          hasLinkedBoardId: false,
+          latencyMs: 0,
+          error: err instanceof Error ? err.message : tStore().syncFailed,
+        };
+        set({ diagnostics: fallback, checkingConnection: false });
+        return fallback;
+      }
     },
 
     signIn: async (email, password) => {
@@ -278,6 +392,7 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
       const user = data.user;
       get().realtimeUnsub?.();
       const unsub = user ? subscribeRealtimeChanges(user.id, scheduleRealtimeSync) : null;
+      attachSupabaseAuthListener(scheduleRealtimeSync);
 
       set({
         userEmail: user?.email ?? null,
@@ -286,6 +401,7 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
         syncState: 'idle',
       });
 
+      notifyAuthStoreRefresh();
       await get().syncNow();
     },
 
@@ -303,12 +419,14 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
       if (data.session && data.user) {
         get().realtimeUnsub?.();
         const unsub = subscribeRealtimeChanges(data.user.id, scheduleRealtimeSync);
+        attachSupabaseAuthListener(scheduleRealtimeSync);
         set({
           userEmail: data.user.email ?? null,
           userId: data.user.id,
           realtimeUnsub: unsub,
           syncState: 'idle',
         });
+        notifyAuthStoreRefresh();
         await get().syncNow();
       } else {
         set({
@@ -331,9 +449,10 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
         syncState: get().config.url ? 'idle' : 'local',
         lastSummary: tStore().signedOut,
       });
+      notifyAuthStoreRefresh();
     },
 
-    syncNow: async () => {
+    syncNow: async (options) => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         set({ isOnline: false, syncState: 'offline' });
         return;
@@ -344,13 +463,14 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
       }
       if (syncInFlight) {
         syncPending = true;
+        if (options?.fullSync) pendingFullSync = true;
         return;
       }
 
       syncInFlight = true;
       set({ syncState: 'syncing', lastError: null });
       try {
-        const result = await performTwoWaySync();
+        const result = await performTwoWaySync(options);
         lastSyncCompletedAt = Date.now();
         useGraphStore.getState().applyRemoteChanges(result.merged);
         set({
@@ -365,10 +485,18 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
       } finally {
         syncInFlight = false;
         if (syncPending) {
+          const nextFull = pendingFullSync;
           syncPending = false;
-          void get().syncNow();
+          pendingFullSync = false;
+          void get().syncNow(nextFull ? { fullSync: true } : undefined);
         }
       }
+    },
+
+    forceFullSync: async () => {
+      const uid = get().userId;
+      clearSyncCursor(uid ?? undefined);
+      await get().syncNow({ fullSync: true });
     },
 
     setActiveProvider: (id) => set({ activeProvider: id }),

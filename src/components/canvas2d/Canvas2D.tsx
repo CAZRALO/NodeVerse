@@ -40,6 +40,7 @@ import {
   pointInPolygon,
 } from '../../utils/graphGeometry';
 import { useMediaQuery } from '../../utils/useMediaQuery';
+import { FOCUS_NODE_2D_EVENT } from '../../utils/nodeNavigation';
 import { PresentationHud } from '../ui/PresentationHud';
 import { CanvasContextMenu, type ContextMenuTarget } from './CanvasContextMenu';
 import { GroupNode, type GroupFlowNode } from './GroupNode';
@@ -174,6 +175,24 @@ export function Canvas2D({
       { zoom: 1.15, duration: 500 },
     );
   }, [presentationMode, presentationIndex, presentationOrder, nodes, viewMode, setCenter]);
+
+  // Smoothly pan to a node when navigated from Outline, Backlinks, Search, or AI Citations
+  useEffect(() => {
+    if (viewMode !== '2d') return;
+    const onFocusEvt = (e: Event) => {
+      const nodeId = (e as CustomEvent<{ nodeId?: string }>).detail?.nodeId;
+      if (!nodeId) return;
+      const target = useGraphStore.getState().nodes.find((n) => n.id === nodeId);
+      if (!target) return;
+      void setCenter(
+        target.position2D.x + DEFAULT_NODE_WIDTH / 2,
+        target.position2D.y + DEFAULT_NODE_HEIGHT / 2,
+        { zoom: 1.05, duration: 380 },
+      );
+    };
+    window.addEventListener(FOCUS_NODE_2D_EVENT, onFocusEvt);
+    return () => window.removeEventListener(FOCUS_NODE_2D_EVENT, onFocusEvt);
+  }, [viewMode, setCenter]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const revealedStudySet = useMemo(() => new Set(revealedStudyNodeIds), [revealedStudyNodeIds]);
@@ -400,6 +419,8 @@ export function Canvas2D({
           ? { type: MarkerType.ArrowClosed, color: arrowColor, width: 17, height: 17 }
           : undefined;
 
+      const targetDepth = hierarchyMetaMap.get(edge.targetId)?.depth ?? 1;
+
       result.push({
         id: edge.id,
         type: 'relationEdge',
@@ -414,6 +435,7 @@ export function Canvas2D({
           edge,
           sourceColor: srcColor,
           targetColor: tgtColor,
+          targetDepth,
           curveStyle: edgeCurveStyle,
           isDimmed,
           isHighlighted,
@@ -425,6 +447,7 @@ export function Canvas2D({
     edges,
     nodeById,
     groupById,
+    hierarchyMetaMap,
     collapsedGroupIds,
     subtreeHiddenIds,
     selectedEdgeId,
@@ -836,11 +859,11 @@ export function Canvas2D({
             color={
               resolvedTheme === 'dark'
                 ? canvasGridStyle === 'lines'
-                  ? 'rgba(30, 41, 59, 0.55)'
-                  : '#1E293B'
+                  ? 'rgba(255, 255, 255, 0.04)'
+                  : '#272A33'
                 : canvasGridStyle === 'lines'
-                  ? 'rgba(203, 213, 225, 0.5)'
-                  : '#CBD5E1'
+                  ? 'rgba(15, 23, 42, 0.055)'
+                  : '#CDD3DE'
             }
           />
         )}
@@ -867,126 +890,127 @@ export function Canvas2D({
         )}
       </ReactFlow>
 
-      {/* 2D Spatial Controls HUD */}
+      {/* 2D GitMind-inspired Floating Pill Dock + Tag Filter Chips */}
       {!lassoMode && (
-        <div className="pointer-events-auto absolute left-3 top-3 z-10 flex max-w-[calc(100%-64px)] flex-wrap items-center gap-1 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-2 py-1.5 shadow-lg backdrop-blur-xl sm:max-w-none">
-          <button
-            type="button"
-            onClick={toggleEdgeCurveStyle}
-            title={t.canvas2d.edgeStyleTooltip}
-            className="inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
-          >
-            {edgeCurveStyle === 'organic' ? (
-              <Spline className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
-            ) : (
-              <CornerDownRight className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
-            )}
-            <span className="hidden sm:inline">
-              {edgeCurveStyle === 'organic' ? t.canvas2d.edgeOrganic : t.canvas2d.edgeStep}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={cycleCanvasGridStyle}
-            title={t.canvas2d.gridCycleTooltip}
-            className="inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
-          >
-            <Grid3X3 className="h-3.5 w-3.5 text-[var(--nv-text-muted)]" aria-hidden="true" />
-            <span className="hidden sm:inline">
-              {canvasGridStyle === 'dots'
-                ? t.canvas2d.gridDots
-                : canvasGridStyle === 'lines'
-                  ? t.canvas2d.gridLines
-                  : t.canvas2d.gridNone}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={focusNeighborhood}
-            onClick={() => setFocusNeighborhood((v) => !v)}
-            title={t.canvas2d.focusModeTooltip}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-xs font-medium transition ${
-              focusNeighborhood
-                ? 'border-[var(--nv-pressed-border)] bg-[var(--nv-pressed-bg)] text-[var(--nv-pressed-text)]'
-                : 'border-transparent text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)] hover:text-[var(--nv-text)]'
-            }`}
-          >
-            <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{t.canvas2d.focusMode}</span>
-          </button>
-
-          {groups.length > 0 && (
+        <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-64px)] flex-col items-start gap-2 sm:max-w-[calc(100%-180px)]">
+          <div className="nv-pill-dock pointer-events-auto flex flex-wrap items-center gap-0.5 rounded-full px-2 py-1">
             <button
               type="button"
-              onClick={() => setAllGroupsCollapsed(!allGroupsCollapsed)}
-              title={
-                allGroupsCollapsed
-                  ? t.canvas2d.expandAllGroups
-                  : t.canvas2d.collapseAllGroups
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
+              onClick={toggleEdgeCurveStyle}
+              title={t.canvas2d.edgeStyleTooltip}
+              className="nv-ghost-btn inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-medium text-[var(--nv-text)]"
             >
-              {allGroupsCollapsed ? (
-                <ChevronsUpDown className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+              {edgeCurveStyle === 'organic' ? (
+                <Spline className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
               ) : (
-                <ChevronsDownUp className="h-3.5 w-3.5 text-[var(--nv-text-muted)]" aria-hidden="true" />
+                <CornerDownRight className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
               )}
-              <span className="hidden md:inline">
-                {allGroupsCollapsed
-                  ? t.canvas2d.expandAllGroups
-                  : t.canvas2d.collapseAllGroups}
+              <span className="hidden sm:inline">
+                {edgeCurveStyle === 'organic' ? t.canvas2d.edgeOrganic : t.canvas2d.edgeStep}
               </span>
             </button>
-          )}
 
-          <span className="mx-0.5 h-4 w-px bg-[var(--nv-border)]" aria-hidden="true" />
-
-          <ZoomBadge
-            tooltip={t.canvas2d.zoomFitTooltip}
-            onFit={() => void fitView({ padding: 0.18, duration: 300 })}
-          />
-        </div>
-      )}
-
-      {/* Tag Filter Bar */}
-      {!lassoMode && allBoardTags.length > 0 && (
-        <div className="pointer-events-auto absolute left-3 top-14 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-1 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)]/90 px-2 py-1 shadow-sm backdrop-blur-md">
-          <Tag className="h-3 w-3 shrink-0 text-[var(--nv-text-muted)]" aria-hidden="true" />
-          {allBoardTags.map(([tag, count]) => {
-            const active = activeTagFilter?.toLowerCase() === tag.toLowerCase();
-            return (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => setActiveTagFilter(active ? null : tag)}
-                className={`rounded-lg px-2 py-0.5 font-mono text-[10px] transition ${
-                  active
-                    ? 'bg-sky-500 font-semibold text-white'
-                    : 'bg-[var(--nv-muted)] text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]'
-                }`}
-              >
-                #{tag} <span className="opacity-65">{count}</span>
-              </button>
-            );
-          })}
-          {activeTagFilter && (
             <button
               type="button"
-              onClick={() => setActiveTagFilter(null)}
-              aria-label="Clear tag filter"
-              className="rounded-md p-0.5 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+              onClick={cycleCanvasGridStyle}
+              title={t.canvas2d.gridCycleTooltip}
+              className="nv-ghost-btn inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-medium text-[var(--nv-text)]"
             >
-              <X className="h-3 w-3" />
+              <Grid3X3 className="h-3.5 w-3.5 text-[var(--nv-text-muted)]" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {canvasGridStyle === 'dots'
+                  ? t.canvas2d.gridDots
+                  : canvasGridStyle === 'lines'
+                    ? t.canvas2d.gridLines
+                    : t.canvas2d.gridNone}
+              </span>
             </button>
+
+            <button
+              type="button"
+              aria-pressed={focusNeighborhood}
+              onClick={() => setFocusNeighborhood((v) => !v)}
+              title={t.canvas2d.focusModeTooltip}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-xs font-medium transition ${
+                focusNeighborhood
+                  ? 'border-[var(--nv-pressed-border)] bg-[var(--nv-pressed-bg)] text-[var(--nv-pressed-text)]'
+                  : 'border-transparent text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)] hover:text-[var(--nv-text)]'
+              }`}
+            >
+              <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{t.canvas2d.focusMode}</span>
+            </button>
+
+            {groups.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAllGroupsCollapsed(!allGroupsCollapsed)}
+                title={
+                  allGroupsCollapsed
+                    ? t.canvas2d.expandAllGroups
+                    : t.canvas2d.collapseAllGroups
+                }
+                className="nv-ghost-btn inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-medium text-[var(--nv-text)]"
+              >
+                {allGroupsCollapsed ? (
+                  <ChevronsUpDown className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+                ) : (
+                  <ChevronsDownUp className="h-3.5 w-3.5 text-[var(--nv-text-muted)]" aria-hidden="true" />
+                )}
+                <span className="hidden md:inline">
+                  {allGroupsCollapsed
+                    ? t.canvas2d.expandAllGroups
+                    : t.canvas2d.collapseAllGroups}
+                </span>
+              </button>
+            )}
+
+            <span className="mx-0.5 h-4 w-px bg-[var(--nv-border)]" aria-hidden="true" />
+
+            <ZoomBadge
+              tooltip={t.canvas2d.zoomFitTooltip}
+              onFit={() => void fitView({ padding: 0.18, duration: 300 })}
+            />
+          </div>
+
+          {allBoardTags.length > 0 && (
+            <div className="nv-pill-dock pointer-events-auto flex flex-wrap items-center gap-1 rounded-full px-2.5 py-1">
+              <Tag className="h-3 w-3 shrink-0 text-[var(--nv-text-muted)]" aria-hidden="true" />
+              {allBoardTags.map(([tag, count]) => {
+                const active = activeTagFilter?.toLowerCase() === tag.toLowerCase();
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setActiveTagFilter(active ? null : tag)}
+                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] transition ${
+                      active
+                        ? 'bg-[var(--nv-accent)] font-semibold text-white shadow-sm'
+                        : 'bg-[var(--nv-muted)]/90 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]'
+                    }`}
+                  >
+                    #{tag} <span className="opacity-65">{count}</span>
+                  </button>
+                );
+              })}
+              {activeTagFilter && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTagFilter(null)}
+                  aria-label="Clear tag filter"
+                  className="rounded-md p-0.5 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
 
       {/* Read-Only Preview Banner */}
       {readOnlyPreview && (
-        <div className="pointer-events-auto absolute right-3 top-3 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/40 bg-[var(--nv-chrome)] px-3 py-2 text-xs shadow-xl backdrop-blur-xl">
+        <div className="nv-glass-panel nv-pop-in pointer-events-auto absolute right-3 top-3 z-20 flex flex-wrap items-center gap-2 rounded-2xl border-amber-500/40 px-3 py-2 text-xs">
           <Shield className="h-4 w-4 text-amber-500" aria-hidden="true" />
           <div className="min-w-0">
             <span className="font-semibold text-[var(--nv-text)]">{readOnlyPreview.title}</span>
@@ -1014,7 +1038,7 @@ export function Canvas2D({
 
       {/* Study Mode HUD */}
       {studyMode && (
-        <div className="pointer-events-auto absolute bottom-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-amber-500/40 bg-[var(--nv-chrome)] px-3.5 py-2 text-xs shadow-xl backdrop-blur-xl">
+        <div className="nv-glass-panel nv-slide-up pointer-events-auto absolute bottom-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-2xl border-amber-500/40 px-3.5 py-2 text-xs">
           <GraduationCap className="h-4 w-4 text-amber-500" aria-hidden="true" />
           <span className="font-semibold text-[var(--nv-text)]">
             {isVi ? 'Ôn tập:' : 'Study:'} {revealedStudyNodeIds.length}/{nodes.length}
@@ -1038,7 +1062,7 @@ export function Canvas2D({
           <button
             type="button"
             onClick={toggleStudyMode}
-            className="rounded-xl p-1 text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)]"
+            className="nv-ghost-btn rounded-xl p-1"
             aria-label={isVi ? 'Thoát ôn tập' : 'Exit study mode'}
           >
             <X className="h-3.5 w-3.5" />
@@ -1059,7 +1083,7 @@ export function Canvas2D({
 
       {/* Quick canvas hint */}
       {!lassoMode && !presentationMode && !studyMode && (
-        <div className="pointer-events-none absolute bottom-3 left-1/2 hidden -translate-x-1/2 rounded-full border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-3.5 py-1 text-[11px] text-[var(--nv-text-muted)] shadow-sm backdrop-blur-md lg:block">
+        <div className="nv-pill-dock pointer-events-none absolute bottom-3 left-1/2 hidden -translate-x-1/2 rounded-full px-3.5 py-1 text-[11px] text-[var(--nv-text-muted)] opacity-75 lg:block">
           {t.canvas2d.hint}
         </div>
       )}

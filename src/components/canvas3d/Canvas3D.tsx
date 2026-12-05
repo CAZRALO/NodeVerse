@@ -280,7 +280,7 @@ export function Canvas3D(): React.ReactElement {
     const initialW = container.clientWidth || window.innerWidth;
     const initialH = container.clientHeight || window.innerHeight;
     const isDark = resolvedTheme === 'dark';
-    const bgHex = isDark ? '#090D16' : '#F4F7FB';
+    const bgHex = isDark ? '#131417' : '#F7F8FA';
 
     const fg = new ForceGraph3D<Graph3DNode, Graph3DLink>(container, {
       controlType: 'orbit',
@@ -455,7 +455,7 @@ export function Canvas3D(): React.ReactElement {
     const fg = graphRef.current;
     if (!fg) return;
     const isDark = resolvedTheme === 'dark';
-    const bgHex = isDark ? '#090D16' : '#F4F7FB';
+    const bgHex = isDark ? '#131417' : '#F7F8FA';
     fg.backgroundColor(bgHex);
     const scene = fg.scene();
     if (scene) {

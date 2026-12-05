@@ -44,6 +44,10 @@ export interface TranslationSchema {
     switchToLight: string;
     switchToDark: string;
     languageAria: string;
+    moreActions: string;
+    toggleVaultDrawer: string;
+    aiStudio: string;
+    aiStudioTooltip: string;
   };
   toolbar: {
     desktopAria: string;
@@ -305,6 +309,23 @@ export interface TranslationSchema {
     driveHintOneDrive: string;
     driveHintDropbox: string;
     driveHintWps: string;
+    testConnectionBtn: string;
+    testingConnection: string;
+    fullResyncBtn: string;
+    diagHeading: string;
+    diagReachable: string;
+    diagUnreachable: string;
+    diagSchemaReady: string;
+    diagSchemaOutdated: string;
+    diagSchemaMissing: string;
+    diagLatency: (ms: number) => string;
+    diagAuthSignedIn: (email: string) => string;
+    diagAuthGuest: string;
+    diagMissingTables: (tables: string[]) => string;
+    diagEnvHint: string;
+    setupGuideToggle: string;
+    setupSteps: string[];
+    openSupabaseDashboard: string;
   };
   shortcutsModal: {
     title: string;
@@ -398,6 +419,27 @@ export interface TranslationSchema {
     errEmailExists: string;
     errHandleExists: string;
     errInvalidCredentials: string;
+    errEmailNotConfirmed: string;
+    errRateLimited: string;
+    errNetwork: string;
+    roles: {
+      guest: string;
+      user: string;
+      admin: string;
+    };
+    guestModeTitle: string;
+    guestModeDesc: string;
+    presetAdminTitle: string;
+    presetAdminDesc: string;
+    presetAdminFillBtn: string;
+    adminRolePanelTitle: string;
+    adminRolePanelDesc: string;
+    promoteAdminBtn: string;
+    demoteUserBtn: string;
+    primaryAdminLabel: string;
+    errUnauthorizedRole: string;
+    errCannotDemotePrimary: string;
+    errCannotDemoteSelf: string;
   };
   forum: {
     title: string;
@@ -444,6 +486,10 @@ export interface TranslationSchema {
     publishSubmit: string;
     outlineHeading: string;
     byAuthor: (name: string, handle: string) => string;
+    adminBadge: string;
+    guestBanner: string;
+    adminModerationBanner: string;
+    deleteComment: string;
   };
   shareModal: {
     title: string;
@@ -496,6 +542,34 @@ export interface TranslationSchema {
     mergeCurrent: string;
     cancel: string;
   };
+  vault: {
+    panelAria: string;
+    title: string;
+    tabOutline: string;
+    tabBoards: string;
+    tabTags: string;
+    filterPlaceholder: string;
+    emptyOutline: string;
+    isolatedSection: string;
+    newBoard: string;
+    newBoardPlaceholder: string;
+    universe3d: string;
+    noTags: string;
+    clearTagFilter: string;
+    collapseDrawer: string;
+  };
+  studio: {
+    tabInspector: string;
+    tabAiStudio: string;
+    connectorsHubBtn: string;
+    connectionsTitle: string;
+    incomingEdges: string;
+    outgoingEdges: string;
+    wikilinkBacklinks: string;
+    wikilinkRefs: string;
+    noConnections: string;
+    unlinkedBadge: string;
+  };
 }
 
 export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
@@ -543,6 +617,10 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       switchToLight: 'Chuyển sang giao diện Sáng',
       switchToDark: 'Chuyển sang giao diện Tối',
       languageAria: 'Chuyển ngôn ngữ Tiếng Việt / English',
+      moreActions: 'Tùy chọn khác',
+      toggleVaultDrawer: 'Mở/ẩn thanh Outline & Vault',
+      aiStudio: 'AI Studio',
+      aiStudioTooltip: 'Mở trợ lý AI Studio bên cạnh sơ đồ',
     },
     toolbar: {
       desktopAria: 'Công cụ vẽ sơ đồ',
@@ -812,6 +890,28 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       driveHintOneDrive: 'Lưu riêng tư trong AppFolder (special/approot) trên Microsoft OneDrive.',
       driveHintDropbox: 'Lưu tại /nodeverse-sync.json trong Dropbox App Folder với PKCE.',
       driveHintWps: 'Hỗ trợ WPS OpenAPI v7 hoặc cổng WebDAV HTTPS để đồng bộ tệp nodeverse-sync.json.',
+      testConnectionBtn: 'Kiểm tra kết nối & Schema',
+      testingConnection: 'Đang kiểm tra...',
+      fullResyncBtn: 'Đồng bộ lại toàn bộ',
+      diagHeading: 'Kết quả chẩn đoán Database',
+      diagReachable: 'Đã kết nối Supabase Server',
+      diagUnreachable: 'Không thể kết nối tới Supabase',
+      diagSchemaReady: 'Schema v2 đầy đủ (8 bảng + linked_board_id + RPC)',
+      diagSchemaOutdated: 'Schema cũ (v1) — cần chạy lại supabase/schema.sql để nâng cấp',
+      diagSchemaMissing: 'Chưa khởi tạo bảng trong SQL Editor',
+      diagLatency: (ms) => `Độ trễ: ${ms}ms`,
+      diagAuthSignedIn: (email) => `Phiên Auth: ${email}`,
+      diagAuthGuest: 'Phiên Auth: Chưa đăng nhập (hãy đăng nhập ở mục 2 bên dưới)',
+      diagMissingTables: (tables) => `Thiếu bảng: ${tables.join(', ')}`,
+      diagEnvHint: 'Mẹo Production: có thể đặt sẵn VITE_SUPABASE_URL và VITE_SUPABASE_ANON_KEY trong biến môi trường khi deploy (Vercel/.env).',
+      setupGuideToggle: 'Hướng dẫn liên kết Database Supabase (4 bước)',
+      setupSteps: [
+        '1. Tạo project miễn phí tại supabase.com/dashboard, vào Project Settings → Data API & API Keys để lấy Project URL và anon public key.',
+        '2. Nhấn "Chép Schema SQL" ở trên → mở SQL Editor trong Supabase Dashboard → dán toàn bộ script và nhấn Run.',
+        '3. Vào Authentication → URL Configuration trên Supabase, thêm URL ứng dụng của bạn (vd: http://localhost:5173 hoặc domain Vercel) vào Site URL / Redirect URLs.',
+        '4. Dán URL & Anon Key vào form trên → Lưu cấu hình → nhấn "Kiểm tra kết nối & Schema" → đăng ký/đăng nhập ở mục 2 để bật đồng bộ Realtime.',
+      ],
+      openSupabaseDashboard: 'Mở Supabase Dashboard',
     },
     shortcutsModal: {
       title: 'Phím tắt & Hướng dẫn nhanh',
@@ -897,7 +997,7 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       displayNameLabel: 'Tên hiển thị',
       displayNamePlaceholder: 'VD: Minh Anh',
       handleLabel: 'Username (@handle)',
-      handlePlaceholder: 'vd: minhanh_mind',
+      handlePlaceholder: 'vd: ten_ban',
       passwordLabel: 'Mật khẩu',
       passwordPlaceholder: 'Tối thiểu 6 ký tự',
       confirmPasswordLabel: 'Nhập lại mật khẩu',
@@ -922,6 +1022,27 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       errEmailExists: 'Email này đã được đăng ký trên thiết bị.',
       errHandleExists: 'Username @handle này đã tồn tại.',
       errInvalidCredentials: 'Sai email/@handle hoặc mật khẩu.',
+      errEmailNotConfirmed: 'Email chưa được xác nhận. Vui lòng kiểm tra hộp thư hoặc tắt "Confirm email" trong Supabase Auth Settings.',
+      errRateLimited: 'Gửi yêu cầu quá nhanh. Vui lòng đợi vài phút rồi thử lại.',
+      errNetwork: 'Không thể kết nối máy chủ xác thực. Hãy kiểm tra mạng hoặc cấu hình Supabase URL.',
+      roles: {
+        guest: 'Khách (Guest)',
+        user: 'Thành viên (User)',
+        admin: 'Quản trị viên (Admin)',
+      },
+      guestModeTitle: 'Phân loại tài khoản: Đang ở chế độ Khách (Guest)',
+      guestModeDesc: 'Khách có thể xem, tìm kiếm và nhân bản (clone) mindmap công khai. Đăng nhập User để đăng bài, thích, bình luận; tài khoản Admin có thêm quyền kiểm duyệt và phân quyền.',
+      presetAdminTitle: 'Tài khoản Admin mặc định (Local-first)',
+      presetAdminDesc: 'Dùng sẵn để quản trị diễn đàn và xem mindmap mẫu do Admin biên soạn:',
+      presetAdminFillBtn: 'Điền nhanh Admin',
+      adminRolePanelTitle: 'Phân quyền người dùng (Guest / User / Admin)',
+      adminRolePanelDesc: 'Khách chưa đăng nhập mang quyền Guest. Tại đây Admin có thể nâng/hạ quyền giữa User và Admin cho các tài khoản cục bộ.',
+      promoteAdminBtn: 'Cấp Admin',
+      demoteUserBtn: 'Hạ về User',
+      primaryAdminLabel: 'Admin gốc',
+      errUnauthorizedRole: 'Chỉ tài khoản Admin mới có quyền thay đổi vai trò.',
+      errCannotDemotePrimary: 'Không thể hạ quyền tài khoản Admin mặc định của hệ thống.',
+      errCannotDemoteSelf: 'Không thể tự hạ quyền của chính mình.',
     },
     forum: {
       title: 'Diễn đàn Mindmap Cộng đồng',
@@ -968,6 +1089,10 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       publishSubmit: 'Đăng lên Diễn đàn',
       outlineHeading: 'Cấu trúc các nhánh chính',
       byAuthor: (name, handle) => `${name} · @${handle}`,
+      adminBadge: 'Admin',
+      guestBanner: 'Bạn đang duyệt với vai trò Khách (Guest): có thể xem và clone mindmap về workspace. Đăng nhập User để đăng bài & bình luận.',
+      adminModerationBanner: 'Chế độ Quản trị viên (Admin): Bạn có quyền xóa mọi bài viết hoặc bình luận vi phạm trên diễn đàn.',
+      deleteComment: 'Xóa bình luận',
     },
     shareModal: {
       title: 'Chia sẻ Mindmap',
@@ -983,7 +1108,7 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       permEdit: 'Cho phép chỉnh sửa bản sao',
       directShareHeading: 'Gửi trực tiếp cho người dùng',
       recipientLabel: 'Email hoặc @handle người nhận',
-      recipientPlaceholder: 'vd: @linhchi_notes hoặc ban@example.com',
+      recipientPlaceholder: 'vd: @admin hoặc ban@example.com',
       quickPickUsers: 'Chọn nhanh tài khoản đã đăng ký:',
       sendDirectBtn: 'Gửi trực tiếp',
       linkShareHeading: 'Hoặc tạo Link chia sẻ & Mã NV',
@@ -1019,6 +1144,34 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       open3dReplace: 'Mở trên 3D View',
       mergeCurrent: 'Gộp vào sơ đồ hiện tại',
       cancel: 'Đóng',
+    },
+    vault: {
+      panelAria: 'Trình khám phá Vault và Outline',
+      title: 'Khám phá',
+      tabOutline: 'Cấu trúc',
+      tabBoards: 'Sơ đồ',
+      tabTags: 'Thẻ',
+      filterPlaceholder: 'Lọc nhanh...',
+      emptyOutline: 'Chưa có node nào trong bảng.',
+      isolatedSection: 'Ghi chú rời',
+      newBoard: 'Bảng mới',
+      newBoardPlaceholder: 'Tên bảng tư duy...',
+      universe3d: 'Vũ trụ 3D (Tất cả)',
+      noTags: 'Chưa có #tag nào trong sơ đồ này.',
+      clearTagFilter: 'Bỏ lọc tag',
+      collapseDrawer: 'Thu gọn thanh khám phá',
+    },
+    studio: {
+      tabInspector: 'Thuộc tính',
+      tabAiStudio: 'AI Studio',
+      connectorsHubBtn: '10 Kết nối AI & Bridge',
+      connectionsTitle: 'Liên kết & Backlinks',
+      incomingEdges: 'Nhánh đi vào',
+      outgoingEdges: 'Nhánh đi ra',
+      wikilinkBacklinks: 'Được nhắc tới qua [[Wikilink]]',
+      wikilinkRefs: 'Tham chiếu [[Wikilink]]',
+      noConnections: 'Chưa có liên kết đồ thị hay [[wikilink]] nào.',
+      unlinkedBadge: 'Chưa tạo node',
     },
   },
   en: {
@@ -1065,6 +1218,10 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       switchToLight: 'Switch to Light theme',
       switchToDark: 'Switch to Dark theme',
       languageAria: 'Switch language Vietnamese / English',
+      moreActions: 'More options',
+      toggleVaultDrawer: 'Toggle Vault & Outline drawer',
+      aiStudio: 'AI Studio',
+      aiStudioTooltip: 'Open AI Studio panel alongside canvas',
     },
     toolbar: {
       desktopAria: 'Graph workspace tools',
@@ -1334,6 +1491,28 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       driveHintOneDrive: 'Stores privately inside Microsoft OneDrive AppFolder (special/approot).',
       driveHintDropbox: 'Stores /nodeverse-sync.json inside your Dropbox App Folder via PKCE.',
       driveHintWps: 'Supports WPS OpenAPI v7 or an HTTPS WebDAV bridge for nodeverse-sync.json.',
+      testConnectionBtn: 'Test Connection & Schema',
+      testingConnection: 'Checking...',
+      fullResyncBtn: 'Full Resync',
+      diagHeading: 'Database Diagnostics',
+      diagReachable: 'Supabase Server Reachable',
+      diagUnreachable: 'Cannot Reach Supabase Server',
+      diagSchemaReady: 'Schema v2 Ready (8 tables + linked_board_id + RPC)',
+      diagSchemaOutdated: 'Outdated schema (v1) — re-run supabase/schema.sql to upgrade',
+      diagSchemaMissing: 'Database tables not initialized yet',
+      diagLatency: (ms) => `Latency: ${ms}ms`,
+      diagAuthSignedIn: (email) => `Auth session: ${email}`,
+      diagAuthGuest: 'Auth session: Not signed in (sign in below in Step 2)',
+      diagMissingTables: (tables) => `Missing tables: ${tables.join(', ')}`,
+      diagEnvHint: 'Production tip: preconfigure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel/.env so every user connects automatically.',
+      setupGuideToggle: 'Supabase Database Setup Guide (4 Steps)',
+      setupSteps: [
+        '1. Create a free project at supabase.com/dashboard, then open Project Settings → Data API & API Keys to copy your Project URL and anon public key.',
+        '2. Click "Copy Schema SQL" above → open SQL Editor in Supabase Dashboard → paste the full script and click Run.',
+        '3. In Supabase Authentication → URL Configuration, add your app URL (e.g. http://localhost:5173 or your Vercel domain) to Site URL / Redirect URLs.',
+        '4. Paste the URL & Anon Key above → Save Config → click "Test Connection & Schema" → sign up / sign in below to start Realtime sync.',
+      ],
+      openSupabaseDashboard: 'Open Supabase Dashboard',
     },
     shortcutsModal: {
       title: 'Shortcuts & Quick Guide',
@@ -1444,6 +1623,27 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       errEmailExists: 'An account with this email already exists on this device.',
       errHandleExists: 'This @handle is already taken.',
       errInvalidCredentials: 'Invalid email/@handle or password.',
+      errEmailNotConfirmed: 'Email is not confirmed yet. Check your inbox or disable "Confirm email" in Supabase Auth Settings.',
+      errRateLimited: 'Too many requests. Please wait a few minutes and try again.',
+      errNetwork: 'Unable to reach authentication server. Check your network or Supabase URL config.',
+      roles: {
+        guest: 'Guest',
+        user: 'User',
+        admin: 'Admin',
+      },
+      guestModeTitle: 'Account Role: Browsing as Guest',
+      guestModeDesc: 'Guests can browse and clone public mindmaps. Sign in as User to publish, like, and comment; Admin accounts can moderate forum posts and manage roles.',
+      presetAdminTitle: 'Prepared Default Admin Account (Local-first)',
+      presetAdminDesc: 'Ready to sign in for forum moderation and official Admin mindmaps:',
+      presetAdminFillBtn: 'Fill Admin',
+      adminRolePanelTitle: 'User Role Management (Guest / User / Admin)',
+      adminRolePanelDesc: 'Unauthenticated visitors have Guest access. Admins can promote or demote local accounts between User and Admin.',
+      promoteAdminBtn: 'Make Admin',
+      demoteUserBtn: 'Set User',
+      primaryAdminLabel: 'Primary Admin',
+      errUnauthorizedRole: 'Only Admin accounts can change user roles.',
+      errCannotDemotePrimary: 'The primary system Admin account cannot be demoted.',
+      errCannotDemoteSelf: 'You cannot demote your own Admin role.',
     },
     forum: {
       title: 'Community Mindmap Forum',
@@ -1490,6 +1690,10 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       publishSubmit: 'Publish Now',
       outlineHeading: 'Key Branches & Nodes',
       byAuthor: (name, handle) => `${name} · @${handle}`,
+      adminBadge: 'Admin',
+      guestBanner: 'Browsing as Guest: you can explore and clone mindmaps. Sign in as a User to publish, like, and comment.',
+      adminModerationBanner: 'Admin Moderation Mode: you can delete any forum post or comment.',
+      deleteComment: 'Delete comment',
     },
     shareModal: {
       title: 'Share Mindmap',
@@ -1505,7 +1709,7 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       permEdit: 'Allow editing copy',
       directShareHeading: 'Send directly to a user',
       recipientLabel: 'Recipient email or @handle',
-      recipientPlaceholder: 'e.g. @linhchi_notes or friend@example.com',
+      recipientPlaceholder: 'e.g. @admin or friend@example.com',
       quickPickUsers: 'Quick-pick registered users:',
       sendDirectBtn: 'Send Directly',
       linkShareHeading: 'Or generate Share Link & Code',
@@ -1541,6 +1745,34 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
       open3dReplace: 'Open in 3D View',
       mergeCurrent: 'Merge into Current Graph',
       cancel: 'Close',
+    },
+    vault: {
+      panelAria: 'Vault and Outline explorer',
+      title: 'Explorer',
+      tabOutline: 'Outline',
+      tabBoards: 'Boards',
+      tabTags: 'Tags',
+      filterPlaceholder: 'Quick filter...',
+      emptyOutline: 'No nodes in this board yet.',
+      isolatedSection: 'Standalone notes',
+      newBoard: 'New board',
+      newBoardPlaceholder: 'Mindmap title...',
+      universe3d: 'Universe 3D (All boards)',
+      noTags: 'No #tags in this board yet.',
+      clearTagFilter: 'Clear tag filter',
+      collapseDrawer: 'Collapse explorer drawer',
+    },
+    studio: {
+      tabInspector: 'Properties',
+      tabAiStudio: 'AI Studio',
+      connectorsHubBtn: '10 AI Connectors & Bridges',
+      connectionsTitle: 'Connections & Backlinks',
+      incomingEdges: 'Incoming links',
+      outgoingEdges: 'Outgoing links',
+      wikilinkBacklinks: 'Referenced via [[Wikilink]]',
+      wikilinkRefs: '[[Wikilink]] mentions',
+      noConnections: 'No graph edges or [[wikilinks]] yet.',
+      unlinkedBadge: 'Not created',
     },
   },
 };

@@ -5,15 +5,25 @@ import {
   Eye,
   EyeOff,
   HardDrive,
+  KeyRound,
   LogIn,
   LogOut,
   Save,
+  ShieldCheck,
+  User as UserIcon,
   UserPlus,
 } from 'lucide-react';
+import {
+  DEFAULT_ADMIN_EMAIL,
+  DEFAULT_ADMIN_HANDLE,
+  DEFAULT_ADMIN_ID,
+  DEFAULT_ADMIN_PASSWORD,
+} from '../../db/authService';
 import { useI18n } from '../../i18n/translations';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useCommunityStore } from '../../store/useCommunityStore';
 import { useSyncStore } from '../../store/useSyncStore';
+import { canManageUserRoles } from '../../types/community';
 import { NODE_COLOR_PALETTE } from '../../types/graph';
 import { NativeModal } from './NativeModal';
 
@@ -30,10 +40,13 @@ export function AuthModal({
 }: AuthModalProps): React.ReactElement {
   const t = useI18n();
   const user = useAuthStore((s) => s.user);
+  const role = useAuthStore((s) => s.role);
+  const directory = useAuthStore((s) => s.directory);
   const loading = useAuthStore((s) => s.loading);
   const login = useAuthStore((s) => s.login);
   const register = useAuthStore((s) => s.register);
   const updateProfile = useAuthStore((s) => s.updateProfile);
+  const setUserRole = useAuthStore((s) => s.setUserRole);
   const logout = useAuthStore((s) => s.logout);
   const config = useSyncStore((s) => s.config);
 
@@ -72,6 +85,7 @@ export function AuthModal({
 
   const mapAuthError = (err: unknown): string => {
     const code = err instanceof Error ? err.message : '';
+    const lower = code.toLowerCase();
     switch (code) {
       case 'INVALID_EMAIL':
         return t.authModal.errInvalidEmail;
@@ -87,7 +101,18 @@ export function AuthModal({
         return t.authModal.errHandleExists;
       case 'INVALID_CREDENTIALS':
         return t.authModal.errInvalidCredentials;
+      case 'UNAUTHORIZED_ROLE_CHANGE':
+        return t.authModal.errUnauthorizedRole;
+      case 'CANNOT_DEMOTE_PRIMARY_ADMIN':
+        return t.authModal.errCannotDemotePrimary;
+      case 'CANNOT_DEMOTE_SELF':
+        return t.authModal.errCannotDemoteSelf;
       default:
+        if (lower.includes('invalid login credentials')) return t.authModal.errInvalidCredentials;
+        if (lower.includes('email not confirmed')) return t.authModal.errEmailNotConfirmed;
+        if (lower.includes('already registered')) return t.authModal.errEmailExists;
+        if (lower.includes('rate limit')) return t.authModal.errRateLimited;
+        if (lower.includes('failed to fetch') || lower.includes('network')) return t.authModal.errNetwork;
         return code || t.authModal.errInvalidCredentials;
     }
   };
@@ -206,6 +231,22 @@ export function AuthModal({
 
         {!user ? (
           <>
+            {/* Guest role notice */}
+            <div className="rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nv-text)]">
+                  <UserIcon className="h-3.5 w-3.5 text-[var(--nv-text-muted)]" aria-hidden="true" />
+                  <span>{t.authModal.guestModeTitle}</span>
+                </div>
+                <span className="rounded-full border border-[var(--nv-border)] bg-[var(--nv-muted)] px-2 py-0.5 text-[10px] font-semibold uppercase text-[var(--nv-text-muted)]">
+                  {role}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
+                {t.authModal.guestModeDesc}
+              </p>
+            </div>
+
             <div className="grid grid-cols-2 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-1">
               <button
                 type="button"
@@ -287,6 +328,39 @@ export function AuthModal({
                   <LogIn className="h-4 w-4" aria-hidden="true" />
                   {t.authModal.loginBtn}
                 </button>
+
+                {!hasCloud && (
+                  <div className="rounded-2xl border border-indigo-500/30 bg-indigo-500/10 p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nv-text)]">
+                          <KeyRound className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />
+                          <span>{t.authModal.presetAdminTitle}</span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[var(--nv-text-muted)]">
+                          {t.authModal.presetAdminDesc}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[var(--nv-text)]">
+                          <span>@{DEFAULT_ADMIN_HANDLE}</span>
+                          <span className="text-[var(--nv-text-muted)]">({DEFAULT_ADMIN_EMAIL})</span>
+                          <span>
+                            PW: <strong>{DEFAULT_ADMIN_PASSWORD}</strong>
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIdentifier(`@${DEFAULT_ADMIN_HANDLE}`);
+                          setPassword(DEFAULT_ADMIN_PASSWORD);
+                        }}
+                        className="shrink-0 rounded-xl border border-indigo-500/40 bg-[var(--nv-surface)] px-2.5 py-1.5 text-[11px] font-semibold text-indigo-500 transition hover:bg-[var(--nv-hover)]"
+                      >
+                        {t.authModal.presetAdminFillBtn}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </form>
             ) : (
               <form onSubmit={handleRegisterSubmit} className="space-y-3">
@@ -407,8 +481,24 @@ export function AuthModal({
                 {user.displayName.slice(0, 2).toUpperCase()}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-bold text-[var(--nv-text)]">
-                  {user.displayName}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="truncate text-sm font-bold text-[var(--nv-text)]">
+                    {user.displayName}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      user.role === 'admin'
+                        ? 'bg-indigo-500/15 text-indigo-500'
+                        : 'border border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-accent)]'
+                    }`}
+                  >
+                    {user.role === 'admin' ? (
+                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <UserIcon className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {t.authModal.roles[user.role]}
+                  </span>
                 </div>
                 <div className="truncate font-mono text-xs text-[var(--nv-accent)]">
                   @{user.handle}
@@ -514,6 +604,85 @@ export function AuthModal({
                 </button>
               </div>
             </form>
+
+            {canManageUserRoles(user) && (
+              <div className="space-y-2.5 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-3.5">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--nv-text)]">
+                    <ShieldCheck className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />
+                    <span>{t.authModal.adminRolePanelTitle}</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--nv-text-muted)]">
+                    {t.authModal.adminRolePanelDesc}
+                  </p>
+                </div>
+
+                <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                  {directory.map((acct) => {
+                    const isPrimaryAdmin = acct.id === DEFAULT_ADMIN_ID;
+                    const isSelf = acct.id === user.id;
+                    const nextRole = acct.role === 'admin' ? 'user' : 'admin';
+                    return (
+                      <div
+                        key={acct.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            style={{ backgroundColor: acct.avatarColor }}
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                          >
+                            {acct.displayName.slice(0, 2).toUpperCase()}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-semibold text-[var(--nv-text)]">
+                                {acct.displayName}
+                              </span>
+                              <span
+                                className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                  acct.role === 'admin'
+                                    ? 'bg-indigo-500/15 text-indigo-500'
+                                    : 'bg-[var(--nv-muted)] text-[var(--nv-text-muted)]'
+                                }`}
+                              >
+                                {acct.role}
+                              </span>
+                            </div>
+                            <div className="truncate font-mono text-[10px] text-[var(--nv-text-subtle)]">
+                              @{acct.handle}
+                            </div>
+                          </div>
+                        </div>
+
+                        {isPrimaryAdmin ? (
+                          <span className="shrink-0 rounded-lg border border-[var(--nv-border)] px-2 py-1 text-[10px] font-medium text-[var(--nv-text-muted)]">
+                            {t.authModal.primaryAdminLabel}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={loading || (isSelf && nextRole !== 'admin')}
+                            onClick={() => {
+                              setErrMsg(null);
+                              setStatusMsg(null);
+                              void setUserRole(acct.id, nextRole).catch((err) => {
+                                setErrMsg(mapAuthError(err));
+                              });
+                            }}
+                            className="shrink-0 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-muted)] px-2 py-1 text-[10px] font-semibold text-[var(--nv-text)] transition hover:border-[var(--nv-accent)] hover:text-[var(--nv-accent)] disabled:opacity-45"
+                          >
+                            {nextRole === 'admin'
+                              ? t.authModal.promoteAdminBtn
+                              : t.authModal.demoteUserBtn}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

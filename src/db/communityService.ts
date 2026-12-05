@@ -1,4 +1,5 @@
 import type {
+  AccountRole,
   ForumCategory,
   ForumComment,
   ForumPost,
@@ -26,6 +27,7 @@ interface RemotePostRow {
   author_name: string;
   author_handle: string;
   author_avatar_color: string;
+  author_role?: AccountRole | null;
   title: string;
   summary: string;
   category: Exclude<ForumCategory, 'all'>;
@@ -48,6 +50,7 @@ interface RemoteCommentRow {
   author_name: string;
   author_handle: string;
   author_avatar_color: string;
+  author_role?: AccountRole | null;
   content: string;
   created_at: number;
 }
@@ -76,6 +79,7 @@ function fromRemotePost(row: RemotePostRow): ForumPost {
     authorName: row.author_name,
     authorHandle: row.author_handle,
     authorAvatarColor: sanitizeHexColor(row.author_avatar_color, '#38BDF8'),
+    authorRole: row.author_role === 'admin' ? 'admin' : 'user',
     title: row.title,
     summary: row.summary ?? '',
     category: row.category ?? 'tech',
@@ -99,6 +103,7 @@ function toRemotePost(post: ForumPost): RemotePostRow {
     author_name: post.authorName,
     author_handle: post.authorHandle,
     author_avatar_color: post.authorAvatarColor,
+    author_role: post.authorRole ?? 'user',
     title: post.title,
     summary: post.summary,
     category: post.category,
@@ -123,6 +128,7 @@ function fromRemoteComment(row: RemoteCommentRow): ForumComment {
     authorName: row.author_name,
     authorHandle: row.author_handle,
     authorAvatarColor: sanitizeHexColor(row.author_avatar_color, '#38BDF8'),
+    authorRole: row.author_role === 'admin' ? 'admin' : 'user',
     content: row.content,
     createdAt: Number(row.created_at) || Date.now(),
   };
@@ -219,6 +225,7 @@ export async function publishForumPost(
     authorName: author.displayName,
     authorHandle: author.handle,
     authorAvatarColor: author.avatarColor,
+    authorRole: author.role,
     title: input.title.trim().slice(0, 140),
     summary: input.summary.trim().slice(0, 600),
     category: input.category,
@@ -242,7 +249,10 @@ export async function publishForumPost(
   const client = getSupabaseClient();
   if (client && author.provider === 'supabase') {
     try {
-      await client.from('nv_forum_posts').insert(toRemotePost(post));
+      const { error } = await client.from('nv_forum_posts').insert(toRemotePost(post));
+      if (error) {
+        console.warn('[NodeVerse communityService] Remote post publish error:', error.message);
+      }
     } catch {
       // ignore if remote forum table is unavailable
     }
@@ -251,9 +261,9 @@ export async function publishForumPost(
   return post;
 }
 
-export async function deleteForumPost(postId: string, authorId: string): Promise<void> {
+export async function deleteForumPost(postId: string, actor: UserAccount): Promise<void> {
   const existing = await localDb.forumPosts.get(postId);
-  if (!existing || existing.authorId !== authorId) {
+  if (!existing || (existing.authorId !== actor.id && actor.role !== 'admin')) {
     throw new Error('UNAUTHORIZED_DELETE');
   }
 
@@ -265,15 +275,59 @@ export async function deleteForumPost(postId: string, authorId: string): Promise
   const client = getSupabaseClient();
   if (client) {
     try {
-      await client
-        .from('nv_forum_posts')
-        .delete()
-        .eq('id', postId)
-        .eq('author_id', authorId);
+      const query = client.from('nv_forum_posts').delete().eq('id', postId);
+      if (actor.role !== 'admin') {
+        await query.eq('author_id', actor.id);
+      } else {
+        await query;
+      }
     } catch {
       // ignore remote error
     }
   }
+}
+
+export async function deleteForumComment(
+  commentId: string,
+  actor: UserAccount,
+): Promise<{ postId: string; updatedPost: ForumPost | null }> {
+  const existing = await localDb.forumComments.get(commentId);
+  if (!existing || (existing.authorId !== actor.id && actor.role !== 'admin')) {
+    throw new Error('UNAUTHORIZED_DELETE');
+  }
+
+  const postId = existing.postId;
+  let updatedPost: ForumPost | null = null;
+
+  await localDb.transaction('rw', localDb.forumComments, localDb.forumPosts, async () => {
+    await localDb.forumComments.delete(commentId);
+    const post = await localDb.forumPosts.get(postId);
+    if (post) {
+      const count = await localDb.forumComments.where('postId').equals(postId).count();
+      updatedPost = {
+        ...post,
+        commentCount: count,
+        updatedAt: Date.now(),
+      };
+      await localDb.forumPosts.put(updatedPost);
+    }
+  });
+
+  const client = getSupabaseClient();
+  if (client) {
+    try {
+      const query = client.from('nv_forum_comments').delete().eq('id', commentId);
+      if (actor.role !== 'admin') {
+        await query.eq('author_id', actor.id);
+      } else {
+        await query;
+      }
+    } catch {
+      // ignore remote error
+    }
+  }
+
+  return { postId, updatedPost };
 }
 
 export async function toggleLikeForumPost(
@@ -384,6 +438,7 @@ export async function addForumComment(
     authorName: author.displayName,
     authorHandle: author.handle,
     authorAvatarColor: author.avatarColor,
+    authorRole: author.role,
     content: clean,
     createdAt: Date.now(),
   };
@@ -405,27 +460,22 @@ export async function addForumComment(
   const client = getSupabaseClient();
   if (client && author.provider === 'supabase') {
     try {
-      await client.from('nv_forum_comments').insert({
+      const { error: commentErr } = await client.from('nv_forum_comments').insert({
         id: comment.id,
         post_id: comment.postId,
         author_id: comment.authorId,
         author_name: comment.authorName,
         author_handle: comment.authorHandle,
         author_avatar_color: comment.authorAvatarColor,
+        author_role: comment.authorRole ?? 'user',
         content: comment.content,
         created_at: comment.createdAt,
       });
-      if (updatedPost) {
-        await client
-          .from('nv_forum_posts')
-          .update({
-            comment_count: updatedPost.commentCount,
-            updated_at: updatedPost.updatedAt,
-          })
-          .eq('id', postId);
+      if (commentErr) {
+        console.warn('[NodeVerse communityService] Remote comment insert error:', commentErr.message);
       }
     } catch {
-      // ignore remote error
+      // ignore remote error (DB trigger trg_nv_sync_post_comment_count maintains comment_count)
     }
   }
 
@@ -487,7 +537,10 @@ export async function createShareRecord(
   const client = getSupabaseClient();
   if (client && owner.provider === 'supabase') {
     try {
-      await client.from('nv_shared_mindmaps').insert(toRemoteShare(record));
+      const { error } = await client.from('nv_shared_mindmaps').insert(toRemoteShare(record));
+      if (error) {
+        console.warn('[NodeVerse communityService] Remote share insert error:', error.message);
+      }
     } catch {
       // ignore remote error
     }

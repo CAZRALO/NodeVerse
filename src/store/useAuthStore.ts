@@ -1,17 +1,20 @@
 import { create } from 'zustand';
 import {
+  ensureDefaultAdminAccount,
   getActiveSessionAccount,
   listDiscoverableUsers,
   loginAccount,
   logoutAccount,
   registerAccount,
   updateAccountProfile,
+  updateUserRole,
 } from '../db/authService';
-import type { UserAccount } from '../types/community';
+import { getUserRole, type AccountRole, type UserAccount, type UserRole } from '../types/community';
 import { useSyncStore } from './useSyncStore';
 
 interface AuthState {
   user: UserAccount | null;
+  role: UserRole;
   initialized: boolean;
   loading: boolean;
   error: string | null;
@@ -31,6 +34,7 @@ interface AuthState {
     bio?: string;
     avatarColor?: string;
   }) => Promise<UserAccount>;
+  setUserRole: (targetUserId: string, nextRole: AccountRole) => Promise<UserAccount>;
   logout: () => Promise<void>;
   refreshDirectory: () => Promise<void>;
   clearError: () => void;
@@ -38,6 +42,7 @@ interface AuthState {
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
+  role: 'guest',
   initialized: false,
   loading: false,
   error: null,
@@ -45,13 +50,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initAuth: async () => {
     try {
+      await ensureDefaultAdminAccount();
       const [user, directory] = await Promise.all([
         getActiveSessionAccount(),
         listDiscoverableUsers(),
       ]);
-      set({ user, directory, initialized: true, error: null });
+      set({ user, role: getUserRole(user), directory, initialized: true, error: null });
     } catch {
-      set({ user: null, initialized: true });
+      set({ user: null, role: 'guest', initialized: true });
     }
   },
 
@@ -60,7 +66,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const account = await loginAccount(identifier, password);
       const directory = await listDiscoverableUsers();
-      set({ user: account, directory, loading: false, error: null });
+      set({ user: account, role: getUserRole(account), directory, loading: false, error: null });
       if (account.provider === 'supabase') {
         void useSyncStore.getState().initSync();
       }
@@ -77,8 +83,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const res = await registerAccount(params);
       const directory = await listDiscoverableUsers();
+      const nextUser = res.account ?? get().user;
       set({
-        user: res.account ?? get().user,
+        user: nextUser,
+        role: getUserRole(nextUser),
         directory,
         loading: false,
         error: null,
@@ -101,10 +109,32 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const updated = await updateAccountProfile(current.id, patch);
       const directory = await listDiscoverableUsers();
-      set({ user: updated, directory, loading: false });
+      set({ user: updated, role: getUserRole(updated), directory, loading: false });
       return updated;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'PROFILE_UPDATE_FAILED';
+      set({ loading: false, error: msg });
+      throw err;
+    }
+  },
+
+  setUserRole: async (targetUserId, nextRole) => {
+    const current = get().user;
+    if (!current) throw new Error('NOT_AUTHENTICATED');
+    set({ loading: true, error: null });
+    try {
+      const updated = await updateUserRole(current, targetUserId, nextRole);
+      const directory = await listDiscoverableUsers();
+      const nextCurrent = updated.id === current.id ? updated : current;
+      set({
+        user: nextCurrent,
+        role: getUserRole(nextCurrent),
+        directory,
+        loading: false,
+      });
+      return updated;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ROLE_UPDATE_FAILED';
       set({ loading: false, error: msg });
       throw err;
     }
@@ -117,7 +147,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (prevProvider === 'supabase') {
       await useSyncStore.getState().signOut();
     }
-    set({ user: null, loading: false, error: null });
+    set({ user: null, role: 'guest', loading: false, error: null });
   },
 
   refreshDirectory: async () => {

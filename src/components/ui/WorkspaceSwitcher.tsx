@@ -108,7 +108,7 @@ export function WorkspaceSwitcher(): React.ReactElement {
       </button>
 
       {open && (
-        <div className="fixed left-3 right-3 top-16 z-50 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] p-2.5 shadow-2xl backdrop-blur-xl sm:absolute sm:left-0 sm:right-auto sm:top-10 sm:w-80">
+        <div className="nv-glass-panel nv-pop-in fixed left-3 right-3 top-16 z-50 rounded-2xl p-2.5 sm:absolute sm:left-0 sm:right-auto sm:top-10 sm:w-80">
           <div className="mb-2 flex items-center justify-between gap-2 px-1">
             <span className="font-mono-heading text-[10px] font-semibold uppercase tracking-wider text-[var(--nv-text-muted)]">
               {isVi ? `Không gian làm việc (${boards.length})` : `Workspaces (${boards.length})`}

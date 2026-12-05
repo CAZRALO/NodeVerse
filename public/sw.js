@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nodeverse-static-v1';
+const CACHE_NAME = 'nodeverse-static-v2';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -35,16 +35,23 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Stale-while-revalidate for static assets
-  if (url.pathname.startsWith('/assets/') || url.pathname === '/manifest.webmanifest' || url.pathname === '/icon.svg') {
+  if (
+    url.pathname.startsWith('/assets/') ||
+    url.pathname === '/manifest.webmanifest' ||
+    url.pathname === '/icon.svg' ||
+    url.pathname === '/theme-init.js'
+  ) {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(req).then((cached) => {
-          const fetchPromise = fetch(req).then((res) => {
-            if (res && res.status === 200) {
-              cache.put(req, res.clone());
-            }
-            return res;
-          });
+          const fetchPromise = fetch(req)
+            .then((res) => {
+              if (res && res.status === 200) {
+                cache.put(req, res.clone());
+              }
+              return res;
+            })
+            .catch(() => cached || Response.error());
           return cached || fetchPromise;
         }),
       ),

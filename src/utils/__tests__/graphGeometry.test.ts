@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { EdgeData, NodeData } from '../../types/graph';
 import {
+  buildHierarchyOutlineTree,
   compute3DGroupSpheres,
+  computeNodeConnections,
   computeNodeHierarchyMeta,
   computeSmartHandles,
+  extractWikilinkTitles,
   pointInPolygon,
   stripMarkdownExcerpt,
 } from '../graphGeometry';
@@ -125,5 +129,109 @@ describe('graphGeometry utilities', () => {
     });
     expect(spheres[1].radius).toBe(24);
     expect(spheres[1].count).toBe(1);
+  });
+
+  it('extracts [[wikilinks]], computes backlinks/connections, and builds hierarchy outline tree', () => {
+    expect(extractWikilinkTitles('See [[Core Idea]] and [[core idea]] and [[Plan|Alias]]')).toEqual([
+      'Core Idea',
+      'Plan',
+    ]);
+
+    const nodes: NodeData[] = [
+      {
+        id: 'n1',
+        boardId: 'b1',
+        title: 'Core Idea',
+        description: 'Links to [[Branch A]] and [[Missing Note]]',
+        color: '#38BDF8',
+        tags: ['root'],
+        groupId: null,
+        position2D: { x: 0, y: 0 },
+        updatedAt: 1,
+      },
+      {
+        id: 'n2',
+        boardId: 'b1',
+        title: 'Branch A',
+        description: 'Back reference to [[Core Idea]]',
+        color: '#22C55E',
+        tags: [],
+        groupId: null,
+        position2D: { x: 250, y: -50 },
+        updatedAt: 1,
+      },
+      {
+        id: 'n3',
+        boardId: 'b1',
+        title: 'Branch B',
+        description: 'Also cites [[core idea]]',
+        color: '#A855F7',
+        tags: [],
+        groupId: null,
+        position2D: { x: 250, y: 120 },
+        updatedAt: 1,
+      },
+      {
+        id: 'n4',
+        boardId: 'b1',
+        title: 'Loose Note',
+        description: '',
+        color: '#F59E0B',
+        tags: [],
+        groupId: null,
+        position2D: { x: 0, y: 300 },
+        updatedAt: 1,
+      },
+    ];
+    const edges: EdgeData[] = [
+      {
+        id: 'e1',
+        boardId: 'b1',
+        sourceId: 'n1',
+        targetId: 'n2',
+        type: 'hierarchy',
+        direction: 'forward',
+        color: '#22C55E',
+        updatedAt: 1,
+      },
+      {
+        id: 'e2',
+        boardId: 'b1',
+        sourceId: 'n1',
+        targetId: 'n3',
+        type: 'hierarchy',
+        direction: 'forward',
+        color: '#A855F7',
+        updatedAt: 1,
+      },
+      {
+        id: 'e3',
+        boardId: 'b1',
+        sourceId: 'n3',
+        targetId: 'n2',
+        type: 'relation',
+        label: 'supports',
+        direction: 'forward',
+        color: '#A855F7',
+        updatedAt: 1,
+      },
+    ];
+
+    const conn = computeNodeConnections('n1', nodes, edges);
+    expect(conn.outgoing.map((o) => o.node.id)).toEqual(['n2', 'n3']);
+    expect(conn.incoming).toHaveLength(0);
+    expect(conn.wikilinkBacklinks.map((b) => b.id)).toEqual(['n2', 'n3']);
+    expect(conn.wikilinkTargets).toEqual([
+      { title: 'Branch A', node: nodes[1] },
+      { title: 'Missing Note', node: undefined },
+    ]);
+
+    const outline = buildHierarchyOutlineTree(nodes, edges);
+    expect(outline.map((item) => [item.node.id, item.depth, item.isDisconnected])).toEqual([
+      ['n1', 0, false],
+      ['n2', 1, false],
+      ['n3', 1, false],
+      ['n4', 0, true],
+    ]);
   });
 });

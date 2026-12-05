@@ -94,6 +94,17 @@ export function CommandPalette({
 
     list.push(
       {
+        id: 'cmd-connectors',
+        label: isVi
+          ? 'Kết nối AI & Mindmap (Claude, ChatGPT, Gemini, Ollama, NotebookLM...)'
+          : 'AI & Mindmap Connectors (Claude, ChatGPT, Gemini, Ollama, NotebookLM...)',
+        category: catAction,
+        icon: <Globe2 className="h-4 w-4 text-sky-400" />,
+        run: () => {
+          window.dispatchEvent(new CustomEvent('nv-open-ai', { detail: { tab: 'connectors' } }));
+        },
+      },
+      {
         id: 'cmd-ai',
         label: isVi ? 'Mở Trợ lý AI (Text → Graph, Hỏi đáp)' : 'Open AI Assistant',
         category: catAction,
@@ -335,7 +346,7 @@ export function CommandPalette({
         role="dialog"
         aria-modal="true"
         aria-label="Command Palette"
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] shadow-2xl backdrop-blur-xl"
+        className="nv-glass-panel nv-pop-in w-full max-w-xl overflow-hidden rounded-2xl"
       >
         <div className="flex items-center gap-2.5 border-b border-[var(--nv-border)] px-4 py-3">
           <Search className="h-4 w-4 shrink-0 text-[var(--nv-accent)]" />

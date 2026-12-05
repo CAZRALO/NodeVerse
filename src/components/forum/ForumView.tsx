@@ -9,13 +9,19 @@ import {
   PlusCircle,
   Search,
   Send,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/translations';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useCommunityStore, type ForumSortMode } from '../../store/useCommunityStore';
 import { useGraphStore } from '../../store/useGraphStore';
-import type { ForumCategory, ForumPost } from '../../types/community';
+import {
+  canDeleteForumComment,
+  canDeleteForumPost,
+  type ForumCategory,
+  type ForumPost,
+} from '../../types/community';
 import { MiniGraphPreview } from '../ui/MiniGraphPreview';
 import { NativeModal } from '../ui/NativeModal';
 
@@ -39,6 +45,7 @@ export function ForumView({
 }: ForumViewProps): React.ReactElement {
   const t = useI18n();
   const user = useAuthStore((s) => s.user);
+  const role = useAuthStore((s) => s.role);
   const nodes = useGraphStore((s) => s.nodes);
   const edges = useGraphStore((s) => s.edges);
   const groups = useGraphStore((s) => s.groups);
@@ -56,6 +63,7 @@ export function ForumView({
   const toggleLike = useCommunityStore((s) => s.toggleLike);
   const loadComments = useCommunityStore((s) => s.loadComments);
   const addComment = useCommunityStore((s) => s.addComment);
+  const deleteComment = useCommunityStore((s) => s.deleteComment);
   const deletePost = useCommunityStore((s) => s.deletePost);
   const clonePostToWorkspace = useCommunityStore((s) => s.clonePostToWorkspace);
 
@@ -201,6 +209,26 @@ export function ForumView({
           </button>
         </div>
 
+        {/* Role status strip (Guest / Admin) */}
+        {role === 'guest' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-4 py-2.5 text-xs text-[var(--nv-text-muted)]">
+            <span>{t.forum.guestBanner}</span>
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="font-semibold text-[var(--nv-accent)] hover:underline"
+            >
+              {t.topBar.signInButton}
+            </button>
+          </div>
+        )}
+        {role === 'admin' && (
+          <div className="flex items-center gap-2 rounded-2xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2 text-xs text-indigo-500">
+            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{t.forum.adminModerationBanner}</span>
+          </div>
+        )}
+
         {/* Search, Sort & Category Filter Bar */}
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap gap-1.5">
@@ -327,6 +355,12 @@ export function ForumView({
                         <span className="truncate text-[11px] font-medium text-[var(--nv-text-muted)]">
                           {post.authorName}
                         </span>
+                        {(post.authorRole === 'admin' || post.authorHandle === 'admin') && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-bold text-indigo-500">
+                            <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                            {t.forum.adminBadge}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2 text-[11px] text-[var(--nv-text-muted)]">
@@ -422,6 +456,13 @@ export function ForumView({
                       activeDetailPost.authorHandle,
                     )}
                   </span>
+                  {(activeDetailPost.authorRole === 'admin' ||
+                    activeDetailPost.authorHandle === 'admin') && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-500">
+                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                      {t.forum.adminBadge}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2 text-xs text-[var(--nv-text-muted)]">
@@ -510,7 +551,7 @@ export function ForumView({
                   {t.forum.mergeToCanvas}
                 </button>
 
-                {user && user.id === activeDetailPost.authorId && (
+                {canDeleteForumPost(user, activeDetailPost) && user && (
                   <button
                     type="button"
                     onClick={() => {
@@ -551,9 +592,28 @@ export function ForumView({
                         <span className="truncate text-xs font-semibold text-[var(--nv-text)]">
                           {cmt.authorName}
                         </span>
+                        {(cmt.authorRole === 'admin' || cmt.authorHandle === 'admin') && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-bold text-indigo-500">
+                            <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                            {t.forum.adminBadge}
+                          </span>
+                        )}
                         <span className="font-mono text-[10px] text-[var(--nv-text-subtle)]">
                           @{cmt.authorHandle}
                         </span>
+                        {canDeleteForumComment(user, cmt) && user && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void deleteComment(cmt.id, activeDetailPost.id, user)
+                            }
+                            aria-label={t.forum.deleteComment}
+                            title={t.forum.deleteComment}
+                            className="ml-auto rounded p-1 text-[var(--nv-text-subtle)] transition hover:bg-rose-500/10 hover:text-rose-500"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                       <p className="mt-1.5 text-xs leading-relaxed text-[var(--nv-text)]">
                         {cmt.content}

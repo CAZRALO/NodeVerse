@@ -1,10 +1,25 @@
-import type { LocalUserRecord, UserAccount } from '../types/community';
+import type { AccountRole, LocalUserRecord, UserAccount } from '../types/community';
 import { sanitizeHexColor } from '../utils/validation';
 import { localDb } from './localDb';
 import { getSupabaseClient } from './syncService';
 
 const LOCAL_SESSION_KEY = 'nodeverse_local_session_uid';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export const DEFAULT_ADMIN_ID = 'admin-nodeverse';
+export const DEFAULT_ADMIN_EMAIL = 'admin@nodeverse.app';
+export const DEFAULT_ADMIN_HANDLE = 'admin';
+export const DEFAULT_ADMIN_DISPLAY_NAME = 'NodeVerse Admin';
+export const DEFAULT_ADMIN_AVATAR_COLOR = '#6366F1';
+export const DEFAULT_ADMIN_BIO =
+  'Quản trị viên chính thức của NodeVerse · Official NodeVerse Administrator';
+export const DEFAULT_ADMIN_PASSWORD =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ?.VITE_DEFAULT_ADMIN_PASSWORD) ||
+  'Admin@123';
+
+let ensuringAdminPromise: Promise<UserAccount> | null = null;
 
 export function isValidEmail(email: string): boolean {
   return EMAIL_RE.test(email.trim());
@@ -103,10 +118,64 @@ function toSafeAccount(rec: LocalUserRecord): UserAccount {
     handle: rec.handle,
     avatarColor: sanitizeHexColor(rec.avatarColor, '#38BDF8'),
     bio: rec.bio,
+    role: rec.role === 'admin' ? 'admin' : 'user',
     provider: 'local',
     createdAt: rec.createdAt,
     updatedAt: rec.updatedAt,
   };
+}
+
+export async function ensureDefaultAdminAccount(): Promise<UserAccount> {
+  if (ensuringAdminPromise) {
+    return ensuringAdminPromise;
+  }
+
+  ensuringAdminPromise = (async () => {
+    const existingById = await localDb.users.get(DEFAULT_ADMIN_ID);
+    const existing =
+      existingById ??
+      (await localDb.users.where('email').equals(DEFAULT_ADMIN_EMAIL).first()) ??
+      (await localDb.users.where('handle').equals(DEFAULT_ADMIN_HANDLE).first());
+
+    if (existing) {
+      if (existing.role !== 'admin') {
+        const promoted: LocalUserRecord = {
+          ...existing,
+          role: 'admin',
+          updatedAt: Date.now(),
+        };
+        await localDb.users.put(promoted);
+        return toSafeAccount(promoted);
+      }
+      return toSafeAccount(existing);
+    }
+
+    const now = Date.now();
+    const salt = generateSaltHex();
+    const hash = await hashPassword(DEFAULT_ADMIN_PASSWORD, salt);
+    const record: LocalUserRecord = {
+      id: DEFAULT_ADMIN_ID,
+      email: DEFAULT_ADMIN_EMAIL,
+      handle: DEFAULT_ADMIN_HANDLE,
+      displayName: DEFAULT_ADMIN_DISPLAY_NAME,
+      avatarColor: DEFAULT_ADMIN_AVATAR_COLOR,
+      bio: DEFAULT_ADMIN_BIO,
+      role: 'admin',
+      passwordSalt: salt,
+      passwordHash: hash,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await localDb.users.put(record);
+    return toSafeAccount(record);
+  })();
+
+  try {
+    return await ensuringAdminPromise;
+  } finally {
+    ensuringAdminPromise = null;
+  }
 }
 
 function readLocalSessionId(): string | null {
@@ -143,6 +212,7 @@ interface SupabaseProfileRow {
   handle: string;
   avatar_color: string;
   bio: string | null;
+  role?: AccountRole | null;
   created_at: number;
   updated_at: number;
 }
@@ -155,10 +225,44 @@ function profileRowToAccount(row: SupabaseProfileRow): UserAccount {
     handle: row.handle,
     avatarColor: sanitizeHexColor(row.avatar_color, '#38BDF8'),
     bio: row.bio ?? '',
+    role: row.role === 'admin' ? 'admin' : 'user',
     provider: 'supabase',
     createdAt: Number(row.created_at) || Date.now(),
     updatedAt: Number(row.updated_at) || Date.now(),
   };
+}
+
+async function upsertSupabaseProfileSafe(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  row: SupabaseProfileRow,
+): Promise<SupabaseProfileRow> {
+  const res = await client.from('nv_profiles').upsert(row, { onConflict: 'id' });
+  if (!res.error) return row;
+
+  const errCode = (res.error as { code?: string }).code;
+  const errMsg = res.error.message ?? '';
+  if (errCode === '42703' || /column.*role/i.test(errMsg)) {
+    const { role: _omitRole, ...rowWithoutRole } = row;
+    const retryNoRole = await client
+      .from('nv_profiles')
+      .upsert(rowWithoutRole, { onConflict: 'id' });
+    if (!retryNoRole.error) return row;
+  }
+
+  if (errCode === '23505' || /handle|duplicate/i.test(errMsg)) {
+    const suffix = normalizeHandle(row.id.slice(0, 6)) || Math.random().toString(36).slice(2, 6);
+    const dedupedRow: SupabaseProfileRow = {
+      ...row,
+      handle: `${row.handle.slice(0, 17)}_${suffix}`.slice(0, 24),
+    };
+    const retry = await client.from('nv_profiles').upsert(dedupedRow, { onConflict: 'id' });
+    if (!retry.error) return dedupedRow;
+    console.warn('[NodeVerse authService] Profile upsert retry failed:', retry.error.message);
+    return dedupedRow;
+  }
+
+  console.warn('[NodeVerse authService] Profile upsert failed:', errMsg);
+  return row;
 }
 
 export async function getActiveSessionAccount(): Promise<UserAccount | null> {
@@ -201,8 +305,8 @@ export async function getActiveSessionAccount(): Promise<UserAccount | null> {
           created_at: now,
           updated_at: now,
         };
-        await client.from('nv_profiles').upsert(row);
-        return profileRowToAccount(row);
+        const savedRow = await upsertSupabaseProfileSafe(client, row);
+        return profileRowToAccount(savedRow);
       }
     } catch {
       // fall through to local session check
@@ -270,9 +374,11 @@ export async function registerAccount(params: {
       created_at: now,
       updated_at: now,
     };
-    await client.from('nv_profiles').upsert(profileRow);
-    return { account: profileRowToAccount(profileRow), confirmationRequired: false };
+    const savedRow = await upsertSupabaseProfileSafe(client, profileRow);
+    return { account: profileRowToAccount(savedRow), confirmationRequired: false };
   }
+
+  await ensureDefaultAdminAccount();
 
   const [existingEmail, existingHandle] = await Promise.all([
     localDb.users.where('email').equals(email).first(),
@@ -296,6 +402,7 @@ export async function registerAccount(params: {
     displayName,
     avatarColor,
     bio: '',
+    role: 'user',
     passwordSalt: salt,
     passwordHash: hash,
     createdAt: now,
@@ -359,9 +466,11 @@ export async function loginAccount(
       created_at: now,
       updated_at: now,
     };
-    await client.from('nv_profiles').upsert(fallbackRow);
-    return profileRowToAccount(fallbackRow);
+    const savedRow = await upsertSupabaseProfileSafe(client, fallbackRow);
+    return profileRowToAccount(savedRow);
   }
+
+  await ensureDefaultAdminAccount();
 
   let rec: LocalUserRecord | undefined;
   if (cleanId.includes('@') && isValidEmail(cleanId)) {
@@ -453,7 +562,37 @@ export async function logoutAccount(): Promise<void> {
   }
 }
 
+export async function updateUserRole(
+  actor: UserAccount,
+  targetUserId: string,
+  nextRole: AccountRole,
+): Promise<UserAccount> {
+  if (actor.role !== 'admin') {
+    throw new Error('UNAUTHORIZED_ROLE_CHANGE');
+  }
+  if (targetUserId === DEFAULT_ADMIN_ID && nextRole !== 'admin') {
+    throw new Error('CANNOT_DEMOTE_PRIMARY_ADMIN');
+  }
+  if (targetUserId === actor.id && nextRole !== 'admin') {
+    throw new Error('CANNOT_DEMOTE_SELF');
+  }
+
+  const existing = await localDb.users.get(targetUserId);
+  if (!existing) {
+    throw new Error('USER_NOT_FOUND');
+  }
+
+  const updated: LocalUserRecord = {
+    ...existing,
+    role: nextRole,
+    updatedAt: Date.now(),
+  };
+  await localDb.users.put(updated);
+  return toSafeAccount(updated);
+}
+
 export async function listDiscoverableUsers(): Promise<UserAccount[]> {
+  await ensureDefaultAdminAccount();
   const map = new Map<string, UserAccount>();
 
   const localUsers = await localDb.users.toArray();

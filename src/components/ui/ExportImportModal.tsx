@@ -26,6 +26,16 @@ import {
   parseAndValidateGraphJson,
   parseMarkdownOutlineToGraph,
 } from '../../utils/exportImport';
+import {
+  buildExportFreeMind,
+  buildExportOpml,
+  downloadGraphFreeMind,
+  downloadGraphOpml,
+  parseFreeMindToGraph,
+  parseMermaidToGraph,
+  parseNotebookLmToGraph,
+  parseOpmlToGraph,
+} from '../../utils/mindmapConnectors';
 import { MAX_IMPORT_BYTES } from '../../utils/validation';
 import { NativeModal } from './NativeModal';
 
@@ -50,7 +60,7 @@ export function ExportImportModal({
 
   const activeBoard = boards.find((b) => b.id === activeBoardId);
 
-  const [importFormat, setImportFormat] = useState<'json' | 'markdown'>('json');
+  const [importFormat, setImportFormat] = useState<'auto' | 'json' | 'markdown' | 'opml' | 'freemind' | 'mermaid'>('auto');
   const [textInput, setTextInput] = useState('');
   const [importMode, setImportMode] = useState<'new-board' | 'merge' | 'replace'>('new-board');
   const [error, setError] = useState<string | null>(null);
@@ -103,10 +113,19 @@ export function ExportImportModal({
       return;
     }
     const text = await file.text();
-    if (file.name.endsWith('.md') || file.name.endsWith('.markdown') || file.name.endsWith('.txt')) {
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.opml') || lower.endsWith('.xml')) {
+      setImportFormat('opml');
+    } else if (lower.endsWith('.mm')) {
+      setImportFormat('freemind');
+    } else if (lower.endsWith('.mmd') || lower.endsWith('.mermaid')) {
+      setImportFormat('mermaid');
+    } else if (lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.txt')) {
       setImportFormat('markdown');
-    } else if (file.name.endsWith('.json')) {
+    } else if (lower.endsWith('.json')) {
       setImportFormat('json');
+    } else {
+      setImportFormat('auto');
     }
     setTextInput(text);
     setError(null);
@@ -114,10 +133,33 @@ export function ExportImportModal({
 
   const handleImport = async () => {
     setError(null);
+    const trimmed = textInput.trim();
+    const detectedFormat =
+      importFormat !== 'auto'
+        ? importFormat
+        : trimmed.startsWith('{') || trimmed.startsWith('[')
+          ? 'json'
+          : /<opml[\s>]/i.test(trimmed)
+            ? 'opml'
+            : /<map[\s>]/i.test(trimmed)
+              ? 'freemind'
+              : /^(mindmap|flowchart|graph)\b/im.test(trimmed)
+                ? 'mermaid'
+                : 'markdown';
+
     const parsed =
-      importFormat === 'markdown'
-        ? parseMarkdownOutlineToGraph(textInput, activeBoardId)
-        : parseAndValidateGraphJson(textInput);
+      detectedFormat === 'opml'
+        ? parseOpmlToGraph(textInput, activeBoardId)
+        : detectedFormat === 'freemind'
+          ? parseFreeMindToGraph(textInput, activeBoardId)
+          : detectedFormat === 'mermaid'
+            ? parseMermaidToGraph(textInput, activeBoardId)
+            : detectedFormat === 'markdown'
+              ? (() => {
+                  const md = parseMarkdownOutlineToGraph(textInput, activeBoardId);
+                  return md.ok ? md : parseNotebookLmToGraph(textInput, activeBoardId);
+                })()
+              : parseAndValidateGraphJson(textInput);
 
     if (!parsed.ok) {
       setError(parsed.error);
@@ -206,6 +248,24 @@ export function ExportImportModal({
 
             <button
               type="button"
+              onClick={() => downloadGraphOpml(nodes, edges, activeBoard?.name ?? 'NodeVerse')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
+            >
+              <FileCode2 className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+              OPML (XMind / MindNode)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => downloadGraphFreeMind(nodes, edges, activeBoard?.name ?? 'NodeVerse')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
+            >
+              <FileCode2 className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+              FreeMind (.mm)
+            </button>
+
+            <button
+              type="button"
               onClick={() =>
                 void handleCopyText('json', buildExportJson(nodes, edges, groups))
               }
@@ -257,6 +317,34 @@ export function ExportImportModal({
               )}
               {isVi ? 'Sao chép Mermaid' : 'Copy Mermaid'}
             </button>
+            <button
+              type="button"
+              onClick={() =>
+                void handleCopyText('opml', buildExportOpml(nodes, edges, activeBoard?.name ?? 'NodeVerse'))
+              }
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)] hover:text-[var(--nv-text)]"
+            >
+              {copiedKey === 'opml' ? (
+                <Check className="h-3 w-3 text-[var(--nv-emerald)]" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+              {isVi ? 'Sao chép OPML' : 'Copy OPML'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void handleCopyText('mm', buildExportFreeMind(nodes, edges, activeBoard?.name ?? 'NodeVerse'))
+              }
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)] hover:text-[var(--nv-text)]"
+            >
+              {copiedKey === 'mm' ? (
+                <Check className="h-3 w-3 text-[var(--nv-emerald)]" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+              {isVi ? 'Sao chép FreeMind' : 'Copy FreeMind'}
+            </button>
           </div>
         </section>
 
@@ -267,29 +355,30 @@ export function ExportImportModal({
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--nv-text)]">
                 {t.exportModal.importHeading}
               </h2>
-              <div className="inline-flex rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setImportFormat('json')}
-                  className={`rounded-md px-2 py-0.5 font-medium ${
-                    importFormat === 'json'
-                      ? 'bg-[var(--nv-accent)] text-white'
-                      : 'text-[var(--nv-text-muted)]'
-                  }`}
-                >
-                  JSON
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setImportFormat('markdown')}
-                  className={`rounded-md px-2 py-0.5 font-medium ${
-                    importFormat === 'markdown'
-                      ? 'bg-[var(--nv-emerald)] text-white'
-                      : 'text-[var(--nv-text-muted)]'
-                  }`}
-                >
-                  Markdown Outline
-                </button>
+              <div className="inline-flex flex-wrap rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] p-0.5 text-[11px]">
+                {(
+                  [
+                    { id: 'auto', label: isVi ? 'Tự nhận diện' : 'Auto' },
+                    { id: 'json', label: 'JSON' },
+                    { id: 'markdown', label: 'Markdown' },
+                    { id: 'opml', label: 'OPML' },
+                    { id: 'freemind', label: '.mm' },
+                    { id: 'mermaid', label: 'Mermaid' },
+                  ] as const
+                ).map((fmt) => (
+                  <button
+                    key={fmt.id}
+                    type="button"
+                    onClick={() => setImportFormat(fmt.id)}
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      importFormat === fmt.id
+                        ? 'bg-[var(--nv-accent)] text-white'
+                        : 'text-[var(--nv-text-muted)]'
+                    }`}
+                  >
+                    {fmt.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -298,7 +387,7 @@ export function ExportImportModal({
               {t.exportModal.chooseFile}
               <input
                 type="file"
-                accept=".json,.md,.markdown,.txt,application/json,text/markdown"
+                accept=".json,.md,.markdown,.txt,.opml,.mm,.mmd,.mermaid,.xml,application/json,text/markdown,text/xml"
                 onChange={handleFileUpload}
                 className="sr-only"
               />

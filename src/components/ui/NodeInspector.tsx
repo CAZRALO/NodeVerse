@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   CornerDownRight,
   Eye,
   Folder,
@@ -15,7 +17,9 @@ import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { NODE_COLOR_PALETTE, type NodeData, type NodeStatus } from '../../types/graph';
+import { computeNodeConnections } from '../../utils/graphGeometry';
 import { BasicMarkdown } from '../../utils/markdown';
+import { navigateToGraphNode } from '../../utils/nodeNavigation';
 import { isValidHttpsOrLocalUrl, sanitizeHexColor } from '../../utils/validation';
 
 const CURATED_ICONS = ['💡', '🎯', '📌', '🚀', '📚', '⚙️', '🔥', '✅'] as const;
@@ -26,7 +30,11 @@ export function NodeInspector({ node }: { node: NodeData }): React.ReactElement 
   const isVi = locale === 'vi';
 
   const nodes = useGraphStore((s) => s.nodes);
+  const edges = useGraphStore((s) => s.edges);
   const groups = useGraphStore((s) => s.groups);
+  const boards = useGraphStore((s) => s.boards);
+  const activeBoardId = useGraphStore((s) => s.activeBoardId);
+  const switchBoard = useGraphStore((s) => s.switchBoard);
   const viewMode = useGraphStore((s) => s.viewMode);
   const readOnlyPreview = useGraphStore((s) => s.readOnlyPreview);
   const updateNode = useGraphStore((s) => s.updateNode);
@@ -35,12 +43,20 @@ export function NodeInspector({ node }: { node: NodeData }): React.ReactElement 
   const addChildNode = useGraphStore((s) => s.addChildNode);
   const addSiblingNode = useGraphStore((s) => s.addSiblingNode);
   const deleteNodes = useGraphStore((s) => s.deleteNodes);
-  const selectSingleNode = useGraphStore((s) => s.selectSingleNode);
   const focusNodeIn3D = useGraphStore((s) => s.focusNodeIn3D);
 
   const [tagInput, setTagInput] = useState('');
   const [noteTab, setNoteTab] = useState<'edit' | 'preview'>('edit');
   const [urlError, setUrlError] = useState<string | null>(null);
+
+  const connections = useMemo(
+    () => computeNodeConnections(node.id, nodes, edges),
+    [node.id, nodes, edges],
+  );
+
+  const navigateToNode = (targetId: string) => {
+    navigateToGraphNode(targetId, true);
+  };
 
   const handleAddTag = () => {
     const clean = tagInput.trim().replace(/^#/, '');
@@ -69,11 +85,7 @@ export function NodeInspector({ node }: { node: NodeData }): React.ReactElement 
     if (!clean) return;
     const existing = nodes.find((n) => n.title.trim().toLowerCase() === clean.toLowerCase());
     if (existing) {
-      if (viewMode === '3d') {
-        focusNodeIn3D(existing.id);
-      } else {
-        selectSingleNode(existing.id, true);
-      }
+      navigateToNode(existing.id);
       return;
     }
     if (readOnlyPreview) return;
@@ -239,6 +251,41 @@ export function NodeInspector({ node }: { node: NodeData }): React.ReactElement 
         </select>
       </div>
 
+      {/* Mindmap Portal (cross-board link) */}
+      <div>
+        <label htmlFor="node-portal-select" className="mb-1.5 flex items-center justify-between gap-1.5 text-xs font-medium text-[var(--nv-text-muted)]">
+          <span className="flex items-center gap-1.5">
+            <GitFork className="h-3.5 w-3.5 text-indigo-400" aria-hidden="true" />
+            {isVi ? 'Liên kết Mindmap khác (Portal)' : 'Link to Mindmap (Portal)'}
+          </span>
+          {node.linkedBoardId && boards.some((b) => b.id === node.linkedBoardId) && (
+            <button
+              type="button"
+              onClick={() => void switchBoard(node.linkedBoardId!)}
+              className="text-[11px] font-semibold text-indigo-400 hover:underline"
+            >
+              {isVi ? 'Mở ngay ↗' : 'Open ↗'}
+            </button>
+          )}
+        </label>
+        <select
+          id="node-portal-select"
+          disabled={Boolean(readOnlyPreview)}
+          value={node.linkedBoardId ?? ''}
+          onChange={(e) => updateNode(node.id, { linkedBoardId: e.target.value || undefined })}
+          className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-indigo-500 focus:outline-none"
+        >
+          <option value="">{isVi ? '— Không liên kết mindmap —' : '— No mindmap portal —'}</option>
+          {boards
+            .filter((b) => b.id !== activeBoardId)
+            .map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+        </select>
+      </div>
+
       {/* Tags */}
       <div>
         <span className="mb-1.5 block text-xs font-medium text-[var(--nv-text-muted)]">
@@ -351,6 +398,137 @@ export function NodeInspector({ node }: { node: NodeData }): React.ReactElement 
         )}
       </div>
 
+      {/* Obsidian-style Connections & Backlinks */}
+      <div className="rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)]/45 p-3">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nv-text)]">
+            <Link2 className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
+            {t.studio.connectionsTitle}
+          </span>
+          <span className="font-mono text-[10px] text-[var(--nv-text-subtle)]">
+            {connections.incoming.length +
+              connections.outgoing.length +
+              connections.wikilinkBacklinks.length}
+          </span>
+        </div>
+
+        {connections.incoming.length === 0 &&
+        connections.outgoing.length === 0 &&
+        connections.wikilinkBacklinks.length === 0 &&
+        connections.wikilinkTargets.length === 0 ? (
+          <p className="text-[11px] text-[var(--nv-text-subtle)]">{t.studio.noConnections}</p>
+        ) : (
+          <div className="space-y-2.5 text-[11px]">
+            {connections.incoming.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--nv-text-subtle)]">
+                  {t.studio.incomingEdges}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {connections.incoming.map(({ edge, node: src }) => (
+                    <button
+                      key={edge.id}
+                      type="button"
+                      onClick={() => navigateToNode(src.id)}
+                      className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2 py-0.5 text-[var(--nv-text)] transition hover:border-[var(--nv-accent)]"
+                    >
+                      <ArrowLeft className="h-2.5 w-2.5 shrink-0 text-[var(--nv-text-muted)]" />
+                      <span
+                        style={{ backgroundColor: src.color }}
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      />
+                      <span className="truncate">{src.title}</span>
+                      {edge.label && (
+                        <span className="truncate text-[10px] text-[var(--nv-text-subtle)]">
+                          · {edge.label}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {connections.outgoing.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--nv-text-subtle)]">
+                  {t.studio.outgoingEdges}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {connections.outgoing.map(({ edge, node: tgt }) => (
+                    <button
+                      key={edge.id}
+                      type="button"
+                      onClick={() => navigateToNode(tgt.id)}
+                      className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2 py-0.5 text-[var(--nv-text)] transition hover:border-[var(--nv-accent)]"
+                    >
+                      <span
+                        style={{ backgroundColor: tgt.color }}
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      />
+                      <span className="truncate">{tgt.title}</span>
+                      {edge.label && (
+                        <span className="truncate text-[10px] text-[var(--nv-text-subtle)]">
+                          · {edge.label}
+                        </span>
+                      )}
+                      <ArrowRight className="h-2.5 w-2.5 shrink-0 text-[var(--nv-text-muted)]" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {connections.wikilinkBacklinks.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--nv-text-subtle)]">
+                  {t.studio.wikilinkBacklinks}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {connections.wikilinkBacklinks.map((src) => (
+                    <button
+                      key={src.id}
+                      type="button"
+                      onClick={() => navigateToNode(src.id)}
+                      className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[var(--nv-pressed-border)] bg-[var(--nv-pressed-bg)] px-2 py-0.5 font-medium text-[var(--nv-pressed-text)] transition hover:brightness-105"
+                    >
+                      <span className="truncate">[[{src.title}]]</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {connections.wikilinkTargets.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--nv-text-subtle)]">
+                  {t.studio.wikilinkRefs}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {connections.wikilinkTargets.map((ref) => (
+                    <button
+                      key={ref.title}
+                      type="button"
+                      onClick={() => handleWikilinkClick(ref.title)}
+                      className={`inline-flex max-w-full items-center gap-1 rounded-lg border px-2 py-0.5 transition ${
+                        ref.node
+                          ? 'border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-accent)] hover:border-[var(--nv-accent)]'
+                          : 'border-dashed border-[var(--nv-border-strong)] bg-transparent text-[var(--nv-text-muted)] hover:border-[var(--nv-accent)] hover:text-[var(--nv-accent)]'
+                      }`}
+                    >
+                      <span className="truncate">[[{ref.title}]]</span>
+                      {!ref.node && (
+                        <span className="text-[9px] opacity-75">({t.studio.unlinkedBadge})</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Quick Actions */}
       {!readOnlyPreview && (
         <div className="border-t border-[var(--nv-border)] pt-3">
@@ -381,7 +559,7 @@ export function NodeInspector({ node }: { node: NodeData }): React.ReactElement 
                 new CustomEvent('nv-open-ai', { detail: { tab: 'expand', nodeId: node.id } }),
               );
             }}
-            className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-purple-500/40 bg-purple-500/10 py-2 text-xs font-medium text-purple-400 transition hover:bg-purple-500/20"
+            className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-purple-500/35 bg-purple-500/10 py-2 text-xs font-medium text-[var(--nv-studio)] transition hover:bg-purple-500/18"
           >
             <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
             {isVi ? 'Mở rộng ý tưởng với AI' : 'Expand with AI'}

@@ -58,7 +58,7 @@ export function PresentationHud(): React.ReactElement | null {
   if (!currentNode) return null;
 
   return (
-    <div className="pointer-events-auto absolute bottom-5 left-1/2 z-40 w-[min(92vw,520px)] -translate-x-1/2 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] p-4 shadow-2xl backdrop-blur-xl">
+    <div className="nv-glass-panel nv-slide-up pointer-events-auto absolute bottom-5 left-1/2 z-40 w-[min(92vw,520px)] -translate-x-1/2 rounded-2xl p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">

@@ -3,6 +3,7 @@ import { seedForumIfNeeded } from '../db/communitySeed';
 import {
   addForumComment,
   createShareRecord,
+  deleteForumComment,
   deleteForumPost,
   incrementPostCloneCount,
   listForumComments,
@@ -70,6 +71,7 @@ interface CommunityState {
   toggleLike: (postId: string, user: UserAccount) => Promise<void>;
   loadComments: (postId: string) => Promise<ForumComment[]>;
   addComment: (postId: string, content: string, author: UserAccount) => Promise<void>;
+  deleteComment: (commentId: string, postId: string, user: UserAccount) => Promise<void>;
   deletePost: (postId: string, user: UserAccount) => Promise<void>;
   clonePostToWorkspace: (
     postId: string,
@@ -203,11 +205,29 @@ export const useCommunityStore = create<CommunityState>((set, get) => ({
     }));
   },
 
-  deletePost: async (postId, user) => {
-    await deleteForumPost(postId, user.id);
+  deleteComment: async (commentId, postId, user) => {
+    const { updatedPost } = await deleteForumComment(commentId, user);
     set((s) => ({
-      posts: s.posts.filter((p) => p.id !== postId),
+      commentsByPost: {
+        ...s.commentsByPost,
+        [postId]: (s.commentsByPost[postId] ?? []).filter((c) => c.id !== commentId),
+      },
+      posts: updatedPost
+        ? s.posts.map((p) => (p.id === postId ? updatedPost : p))
+        : s.posts,
     }));
+  },
+
+  deletePost: async (postId, user) => {
+    await deleteForumPost(postId, user);
+    set((s) => {
+      const nextComments = { ...s.commentsByPost };
+      delete nextComments[postId];
+      return {
+        posts: s.posts.filter((p) => p.id !== postId),
+        commentsByPost: nextComments,
+      };
+    });
   },
 
   clonePostToWorkspace: async (postId, mode, targetView = '2d') => {

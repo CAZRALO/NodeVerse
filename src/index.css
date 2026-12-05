@@ -1,138 +1,159 @@
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
 
-/* NodeVerse — Modern Minimal Light & Dark Design System */
+/* NodeVerse — NotebookLM × Obsidian × GitMind Studio Design System */
 :root {
   color-scheme: light dark;
+  --in-oklab: ;
+  --in-oklch: ;
 
-  /* Light theme defaults (Swiss Minimal) */
-  --nv-canvas: #f6f8fc;
-  --nv-canvas-dot: #cbd5e1;
-  --nv-ambient-1: rgba(14, 165, 233, 0.09);
-  --nv-ambient-2: rgba(99, 102, 241, 0.06);
-  --nv-chrome: rgba(255, 255, 255, 0.88);
+  /* Light theme defaults (NotebookLM Warm Paper + Obsidian Hairline Craft) */
+  --nv-canvas: #f7f8fa;
+  --nv-canvas-dot: #cdd3de;
+  --nv-ambient-1: rgba(26, 115, 232, 0.055);
+  --nv-ambient-2: rgba(124, 58, 237, 0.045);
+  --nv-chrome: rgba(255, 255, 255, 0.92);
+  --nv-chrome-border: rgba(15, 23, 42, 0.09);
   --nv-surface: #ffffff;
-  --nv-surface-elevated: #ffffff;
-  --nv-muted: #f1f5f9;
-  --nv-hover: rgba(15, 23, 42, 0.06);
-  --nv-border: #e2e8f0;
-  --nv-border-strong: #cbd5e1;
-  --nv-text: #0f172a;
-  --nv-text-muted: #475569;
-  --nv-text-subtle: #64748b;
-  --nv-accent: #0284c7;
-  --nv-emerald: #059669;
+  --nv-surface-elevated: #fcfcfd;
+  --nv-muted: #f1f3f6;
+  --nv-hover: rgba(15, 23, 42, 0.048);
+  --nv-border: #e4e7ee;
+  --nv-border-strong: #c7cedb;
+  --nv-text: #181a1f;
+  --nv-text-muted: #4b5262;
+  --nv-text-subtle: #646c7d;
+  --nv-accent: #1a73e8;
+  --nv-emerald: #0c8a5b;
+  --nv-studio: #6d28d9;
   --nv-destructive: #dc2626;
-  --nv-backdrop: rgba(15, 23, 42, 0.36);
-  --nv-pressed-bg: rgba(5, 150, 105, 0.14);
-  --nv-pressed-border: rgba(5, 150, 105, 0.5);
-  --nv-pressed-text: #047857;
-  --nv-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
-  --nv-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
-  --nv-shadow-lg: 0 22px 54px rgba(15, 23, 42, 0.16);
-  --scrollbar-track: #f1f5f9;
-  --scrollbar-thumb: #94a3b8;
+  --nv-backdrop: rgba(17, 24, 39, 0.32);
+  --nv-pressed-bg: rgba(26, 115, 232, 0.11);
+  --nv-pressed-border: rgba(26, 115, 232, 0.42);
+  --nv-pressed-text: #1558b0;
+  --nv-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --nv-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 3px 10px rgba(15, 23, 42, 0.03);
+  --nv-shadow-md: 0 2px 6px rgba(15, 23, 42, 0.05), 0 10px 24px -4px rgba(15, 23, 42, 0.08);
+  --nv-shadow-lg: 0 6px 16px rgba(15, 23, 42, 0.08), 0 22px 52px -12px rgba(15, 23, 42, 0.18);
+  --scrollbar-track: #f1f3f6;
+  --scrollbar-thumb: #9ca4b3;
 
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+    --in-oklch: in oklch;
+  }
 }
 
 /* Fallback for browsers without light-dark() when OS prefers dark */
 @media (prefers-color-scheme: dark) {
   :root {
-    --nv-canvas: #090d16;
-    --nv-canvas-dot: #1e293b;
-    --nv-ambient-1: rgba(56, 189, 248, 0.08);
-    --nv-ambient-2: rgba(139, 92, 246, 0.065);
-    --nv-chrome: rgba(13, 18, 30, 0.88);
-    --nv-surface: #121929;
-    --nv-surface-elevated: #172033;
-    --nv-muted: #1a2336;
-    --nv-hover: rgba(148, 163, 184, 0.12);
-    --nv-border: #233046;
-    --nv-border-strong: #334155;
-    --nv-text: #f8fafc;
-    --nv-text-muted: #94a3b8;
-    --nv-text-subtle: #64748b;
-    --nv-accent: #38bdf8;
-    --nv-emerald: #22c55e;
-    --nv-destructive: #ef4444;
-    --nv-backdrop: rgba(2, 6, 23, 0.72);
-    --nv-pressed-bg: rgba(34, 197, 94, 0.16);
-    --nv-pressed-border: rgba(34, 197, 94, 0.55);
-    --nv-pressed-text: #4ade80;
-    --nv-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.32);
-    --nv-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42);
-    --nv-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
-    --scrollbar-track: #0f172a;
-    --scrollbar-thumb: #475569;
+    --nv-canvas: #131417;
+    --nv-canvas-dot: #272a33;
+    --nv-ambient-1: rgba(96, 165, 250, 0.055);
+    --nv-ambient-2: rgba(167, 139, 250, 0.048);
+    --nv-chrome: rgba(24, 26, 31, 0.90);
+    --nv-chrome-border: rgba(255, 255, 255, 0.085);
+    --nv-surface: #1b1d22;
+    --nv-surface-elevated: #22252b;
+    --nv-muted: #24272f;
+    --nv-hover: rgba(255, 255, 255, 0.068);
+    --nv-border: #2c303a;
+    --nv-border-strong: #3d4250;
+    --nv-text: #eceef2;
+    --nv-text-muted: #a1a8b5;
+    --nv-text-subtle: #8890a0;
+    --nv-accent: #60a5fa;
+    --nv-emerald: #34d399;
+    --nv-studio: #c084fc;
+    --nv-destructive: #f87171;
+    --nv-backdrop: rgba(8, 10, 14, 0.68);
+    --nv-pressed-bg: rgba(96, 165, 250, 0.14);
+    --nv-pressed-border: rgba(96, 165, 250, 0.45);
+    --nv-pressed-text: #93c5fd;
+    --nv-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+    --nv-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36), 0 4px 12px rgba(0, 0, 0, 0.24);
+    --nv-shadow-md: 0 2px 6px rgba(0, 0, 0, 0.42), 0 14px 30px -6px rgba(0, 0, 0, 0.5);
+    --nv-shadow-lg: 0 8px 20px rgba(0, 0, 0, 0.56), 0 28px 68px -12px rgba(0, 0, 0, 0.74);
+    --scrollbar-track: #181a1f;
+    --scrollbar-thumb: #4b5262;
   }
 }
 
 /* Reflect explicit <meta name="color-scheme"> override in CSS (dark-mode-toggle) */
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
-  --nv-canvas: #090d16;
-  --nv-canvas-dot: #1e293b;
-  --nv-ambient-1: rgba(56, 189, 248, 0.08);
-  --nv-ambient-2: rgba(139, 92, 246, 0.065);
-  --nv-chrome: rgba(13, 18, 30, 0.88);
-  --nv-surface: #121929;
-  --nv-surface-elevated: #172033;
-  --nv-muted: #1a2336;
-  --nv-hover: rgba(148, 163, 184, 0.12);
-  --nv-border: #233046;
-  --nv-border-strong: #334155;
-  --nv-text: #f8fafc;
-  --nv-text-muted: #94a3b8;
-  --nv-text-subtle: #64748b;
-  --nv-accent: #38bdf8;
-  --nv-emerald: #22c55e;
-  --nv-destructive: #ef4444;
-  --nv-backdrop: rgba(2, 6, 23, 0.72);
-  --nv-pressed-bg: rgba(34, 197, 94, 0.16);
-  --nv-pressed-border: rgba(34, 197, 94, 0.55);
-  --nv-pressed-text: #4ade80;
-  --nv-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.32);
-  --nv-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42);
-  --nv-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
-  --scrollbar-track: #0f172a;
-  --scrollbar-thumb: #475569;
+  --nv-canvas: #131417;
+  --nv-canvas-dot: #272a33;
+  --nv-ambient-1: rgba(96, 165, 250, 0.055);
+  --nv-ambient-2: rgba(167, 139, 250, 0.048);
+  --nv-chrome: rgba(24, 26, 31, 0.90);
+  --nv-chrome-border: rgba(255, 255, 255, 0.085);
+  --nv-surface: #1b1d22;
+  --nv-surface-elevated: #22252b;
+  --nv-muted: #24272f;
+  --nv-hover: rgba(255, 255, 255, 0.068);
+  --nv-border: #2c303a;
+  --nv-border-strong: #3d4250;
+  --nv-text: #eceef2;
+  --nv-text-muted: #a1a8b5;
+  --nv-text-subtle: #8890a0;
+  --nv-accent: #60a5fa;
+  --nv-emerald: #34d399;
+  --nv-studio: #c084fc;
+  --nv-destructive: #f87171;
+  --nv-backdrop: rgba(8, 10, 14, 0.68);
+  --nv-pressed-bg: rgba(96, 165, 250, 0.14);
+  --nv-pressed-border: rgba(96, 165, 250, 0.45);
+  --nv-pressed-text: #93c5fd;
+  --nv-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --nv-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36), 0 4px 12px rgba(0, 0, 0, 0.24);
+  --nv-shadow-md: 0 2px 6px rgba(0, 0, 0, 0.42), 0 14px 30px -6px rgba(0, 0, 0, 0.5);
+  --nv-shadow-lg: 0 8px 20px rgba(0, 0, 0, 0.56), 0 28px 68px -12px rgba(0, 0, 0, 0.74);
+  --scrollbar-track: #181a1f;
+  --scrollbar-thumb: #4b5262;
 }
 
 :root:has(> head > meta[name="color-scheme"][content="light"]) {
   color-scheme: light;
-  --nv-canvas: #f6f8fc;
-  --nv-canvas-dot: #cbd5e1;
-  --nv-ambient-1: rgba(14, 165, 233, 0.09);
-  --nv-ambient-2: rgba(99, 102, 241, 0.06);
-  --nv-chrome: rgba(255, 255, 255, 0.88);
+  --nv-canvas: #f7f8fa;
+  --nv-canvas-dot: #cdd3de;
+  --nv-ambient-1: rgba(26, 115, 232, 0.055);
+  --nv-ambient-2: rgba(124, 58, 237, 0.045);
+  --nv-chrome: rgba(255, 255, 255, 0.92);
+  --nv-chrome-border: rgba(15, 23, 42, 0.09);
   --nv-surface: #ffffff;
-  --nv-surface-elevated: #ffffff;
-  --nv-muted: #f1f5f9;
-  --nv-hover: rgba(15, 23, 42, 0.06);
-  --nv-border: #e2e8f0;
-  --nv-border-strong: #cbd5e1;
-  --nv-text: #0f172a;
-  --nv-text-muted: #475569;
-  --nv-text-subtle: #64748b;
-  --nv-accent: #0284c7;
-  --nv-emerald: #059669;
+  --nv-surface-elevated: #fcfcfd;
+  --nv-muted: #f1f3f6;
+  --nv-hover: rgba(15, 23, 42, 0.048);
+  --nv-border: #e4e7ee;
+  --nv-border-strong: #c7cedb;
+  --nv-text: #181a1f;
+  --nv-text-muted: #4b5262;
+  --nv-text-subtle: #646c7d;
+  --nv-accent: #1a73e8;
+  --nv-emerald: #0c8a5b;
+  --nv-studio: #6d28d9;
   --nv-destructive: #dc2626;
-  --nv-backdrop: rgba(15, 23, 42, 0.36);
-  --nv-pressed-bg: rgba(5, 150, 105, 0.14);
-  --nv-pressed-border: rgba(5, 150, 105, 0.5);
-  --nv-pressed-text: #047857;
-  --nv-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
-  --nv-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
-  --nv-shadow-lg: 0 22px 54px rgba(15, 23, 42, 0.16);
-  --scrollbar-track: #f1f5f9;
-  --scrollbar-thumb: #94a3b8;
+  --nv-backdrop: rgba(17, 24, 39, 0.32);
+  --nv-pressed-bg: rgba(26, 115, 232, 0.11);
+  --nv-pressed-border: rgba(26, 115, 232, 0.42);
+  --nv-pressed-text: #1558b0;
+  --nv-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --nv-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 3px 10px rgba(15, 23, 42, 0.03);
+  --nv-shadow-md: 0 2px 6px rgba(15, 23, 42, 0.05), 0 10px 24px -4px rgba(15, 23, 42, 0.08);
+  --nv-shadow-lg: 0 6px 16px rgba(15, 23, 42, 0.08), 0 22px 52px -12px rgba(15, 23, 42, 0.18);
+  --scrollbar-track: #f1f3f6;
+  --scrollbar-thumb: #9ca4b3;
 }
 
 @supports (color: light-dark(white, black)) {
   :root {
-    accent-color: light-dark(#059669, #22c55e);
-    scrollbar-color: light-dark(#94a3b8, #475569) light-dark(#f1f5f9, #0f172a);
+    accent-color: light-dark(#1a73e8, #60a5fa);
+    scrollbar-color: light-dark(#9ca4b3, #4b5262) light-dark(#f1f3f6, #181a1f);
   }
 }
 
@@ -156,8 +177,111 @@ body,
 /* Subtle ambient canvas glow for modern minimal spatial depth */
 .nv-canvas-ambient {
   background-image:
-    radial-gradient(640px 420px at 18% 15%, var(--nv-ambient-1), transparent 72%),
-    radial-gradient(560px 380px at 84% 82%, var(--nv-ambient-2), transparent 74%);
+    radial-gradient(680px 440px at 16% 14%, var(--nv-ambient-1), transparent 72%),
+    radial-gradient(600px 420px at 86% 84%, var(--nv-ambient-2), transparent 74%);
+}
+
+/* Elevated glass HUD / dropdown / overlay surface */
+.nv-glass-panel {
+  background-color: var(--nv-chrome);
+  border: 1px solid var(--nv-chrome-border);
+  box-shadow: var(--nv-inner-highlight), var(--nv-shadow-md);
+  backdrop-filter: blur(14px) saturate(1.15);
+}
+
+/* Obsidian-inspired crisp studio panel (hairline border, minimal distraction) */
+.nv-studio-panel {
+  background-color: var(--nv-surface);
+  border-color: var(--nv-chrome-border);
+}
+
+/* GitMind / NotebookLM floating pill dock */
+.nv-pill-dock {
+  background-color: var(--nv-chrome);
+  border: 1px solid var(--nv-chrome-border);
+  box-shadow: var(--nv-inner-highlight), var(--nv-shadow-sm);
+  backdrop-filter: blur(12px) saturate(1.1);
+}
+
+/* Accessible tablist active indicator (color + structural bottom border per WCAG 1.4.1) */
+[role="tablist"] [role="tab"],
+[focusgroup*="tablist"] button {
+  position: relative;
+}
+
+[role="tablist"] [role="tab"][aria-selected="true"]::after,
+[focusgroup*="tablist"] button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px 0;
+  border-block-end: 2px solid var(--nv-accent);
+  border-radius: 9999px;
+}
+
+/* Quiet borderless utility icon button */
+.nv-ghost-btn {
+  color: var(--nv-text-muted);
+  background-color: transparent;
+  border: 1px solid transparent;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.nv-ghost-btn:hover {
+  background-color: var(--nv-hover);
+  color: var(--nv-text);
+}
+
+.nv-ghost-btn:active {
+  transform: scale(0.96);
+}
+
+/* AI Assistant pill with perceptually smooth oklab gradient */
+.nv-ai-pill {
+  background: linear-gradient(
+    135deg var(--in-oklab),
+    rgba(139, 92, 246, 0.14),
+    rgba(26, 115, 232, 0.14)
+  );
+  border: 1px solid rgba(139, 92, 246, 0.34);
+  color: var(--nv-studio);
+  box-shadow: var(--nv-inner-highlight);
+  transition: filter 140ms ease, transform 140ms ease, border-color 140ms ease;
+}
+
+.nv-ai-pill:hover {
+  border-color: rgba(139, 92, 246, 0.56);
+  filter: brightness(1.06);
+}
+
+/* Micro-animations for popovers, menus, and bottom sheets */
+@keyframes nv-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nv-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.nv-pop-in {
+  animation: nv-pop-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nv-slide-up {
+  animation: nv-slide-up 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Scrollbar styling + @supports legacy WebKit fallback per modern-web-guidance */
@@ -188,20 +312,68 @@ body,
   }
 }
 
-/* Native <dialog> modal rules (dialog + light-dismiss-a-dialog) */
-dialog.nexus-dialog[open] {
+/* Native <dialog> top-layer entry & exit animation (animate-to-from-top-layer) */
+dialog.nexus-dialog {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.22s;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.nexus-dialog {
+    transform: translateY(8px) scale(0.96);
+  }
+}
+
+dialog.nexus-dialog::backdrop {
+  background-color: transparent;
+  backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 0.22s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+:is(dialog.nexus-dialog[open]):where(:not([data-closing])) {
   display: flex;
   flex-direction: column;
   margin: auto;
   max-height: min(88dvh, 760px);
   width: min(92vw, 560px);
-  border-radius: 20px;
-  border: 1px solid var(--nv-border);
+  border-radius: 22px;
+  border: 1px solid var(--nv-chrome-border);
   background-color: var(--nv-surface);
   color: var(--nv-text);
   padding: 0;
-  box-shadow: var(--nv-shadow-lg);
+  box-shadow: var(--nv-inner-highlight), var(--nv-shadow-lg);
   overflow: hidden;
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(8px) scale(0.96);
+    }
+  }
+
+  &::backdrop {
+    background-color: var(--nv-backdrop);
+    backdrop-filter: blur(8px);
+
+    @starting-style {
+      background-color: transparent;
+      backdrop-filter: blur(0px);
+    }
+  }
 }
 
 dialog.nexus-dialog.nv-modal-lg[open] {
@@ -217,11 +389,11 @@ dialog.nexus-dialog:modal {
   overscroll-behavior: contain;
 }
 
-dialog.nexus-dialog::backdrop {
-  background-color: var(--nv-backdrop);
-  backdrop-filter: blur(6px);
-  overflow: hidden;
-  overscroll-behavior: contain;
+@media (prefers-reduced-motion: reduce) {
+  dialog.nexus-dialog,
+  dialog.nexus-dialog::backdrop {
+    transition-duration: 0.1s;
+  }
 }
 
 /* Toolbar & control accessibility (modern-web-guidance toolbar) */
@@ -283,7 +455,9 @@ select:focus-visible {
 
 /* Forced colors support */
 @media (forced-colors: active) {
-  [role="toolbar"] button[aria-pressed="true"] {
+  [role="toolbar"] button[aria-pressed="true"],
+  [role="tablist"] [role="tab"][aria-selected="true"],
+  [focusgroup*="tablist"] button[aria-selected="true"] {
     outline: 2px solid Highlight;
   }
 }
@@ -299,11 +473,11 @@ select:focus-visible {
 
 .react-flow__controls {
   background: var(--nv-chrome);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--nv-border);
+  backdrop-filter: blur(16px) saturate(1.2);
+  border: 1px solid var(--nv-chrome-border);
   border-radius: 14px;
   overflow: hidden;
-  box-shadow: var(--nv-shadow-md);
+  box-shadow: var(--nv-inner-highlight), var(--nv-shadow-md);
 }
 
 .react-flow__controls-button {
@@ -327,11 +501,11 @@ select:focus-visible {
 
 .react-flow__minimap {
   background: var(--nv-chrome);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--nv-border);
+  backdrop-filter: blur(16px) saturate(1.2);
+  border: 1px solid var(--nv-chrome-border);
   border-radius: 14px;
   overflow: hidden;
-  box-shadow: var(--nv-shadow-md);
+  box-shadow: var(--nv-inner-highlight), var(--nv-shadow-md);
 }
 
 .react-flow__selection {

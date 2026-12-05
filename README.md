@@ -14,15 +14,15 @@
   - **Context Menu** (chuột phải), **Subtree Folding** (thu gọn/mở rộng nhánh con), **Lasso Selection** cho cảm ứng, **Focus Neighborhood**, và **Tag Filter Bar**.
   - **Rich Node & Markdown:** Biểu tượng emoji, trạng thái tiến độ (`todo` / `in-progress` / `done`), liên kết URL, code block, blockquote, checklist tương tác và `[[Wikilink]]`.
 - **Trợ lý AI (BYOK & Local Offline):**
+  - 10 connectors AI (Google Gemini, OpenAI ChatGPT, Anthropic Claude, xAI Grok, DeepSeek, Kimi, Ollama, Antigravity, NotebookLM, Local Heuristic miễn phí không cần API key).
   - Chuyển **Văn bản / Markdown → Sơ đồ**, **Mở rộng ý tưởng Node**, **Tìm mối liên hệ ẩn** và **Hỏi đáp trên Đồ thị (Graph-RAG)**.
-  - Chạy **Local Heuristic** miễn phí không cần API key, hoặc kết nối **Google Gemini** / **OpenAI** / **Ollama** (BYOK).
 - **Trình chiếu & Ôn tập (Presentation & Active Recall):**
   - **Presentation Mode:** Tự động di chuyển camera qua từng nhánh trên cả 2D và 3D kèm ghi chú Markdown.
   - **Study Mode:** Làm mờ nội dung nhánh con để tự kiểm tra trí nhớ trực tiếp trên mindmap.
-- **Xuất / Nhập đa định dạng:** Hỗ trợ **JSON**, **PNG (2x HD)**, **SVG Vector**, **Markdown Outline (`.md`)** và **Mermaid (`.mmd`)**.
+- **Xuất / Nhập đa định dạng:** Hỗ trợ **JSON**, **PNG (2x HD)**, **SVG Vector**, **Markdown Outline (`.md`)**, **Mermaid (`.mmd`)**, **OPML (`.opml`)**, **FreeMind (`.mm`)** và **NotebookLM**.
 - **Local-first & Đồng bộ đa đám mây:**
   - Lưu tức thì vào **IndexedDB** (`Dexie.js`) không độ trễ, sẵn **PWA** cài đặt offline.
-  - Đồng bộ **Pull-Merge-Push (Last-Write-Wins)** qua **Supabase Realtime** (với RLS bảo mật) hoặc các dịch vụ lưu trữ **Google Drive, OneDrive, Dropbox, WPS Drive** (OAuth PKCE).
+  - Đồng bộ **Pull-Merge-Push (Last-Write-Wins)** qua **Supabase Realtime** (với RLS bảo mật, chẩn đoán kết nối & Schema 1 chạm, Full Resync) hoặc **Google Drive, OneDrive, Dropbox, WPS Drive** (OAuth PKCE).
 - **Cộng đồng & Chia sẻ:** Diễn đàn chia sẻ mindmap, chia sẻ qua mã `NV-XXXXXX` hoặc link nén `deflate-raw`, hỗ trợ mở thành **Bảng mới** hoặc **Chế độ Chỉ xem (Read-Only)**.
 - **Đa ngôn ngữ & Giao diện:** Song ngữ **Tiếng Việt / English**, chế độ **Dark / Light** và giao diện thích ứng **Desktop / Tablet / Mobile**.
 
@@ -98,7 +98,7 @@ VITE_DROPBOX_CLIENT_ID=
 VITE_WPS_APP_ID=
 ```
 
-Để bật đồng bộ đám mây và cộng đồng trên Supabase, hãy chạy script [`supabase/schema.sql`](supabase/schema.sql) trong **Supabase SQL Editor**.
+Để bật đồng bộ đám mây và cộng đồng trên Supabase, hãy chạy script [`supabase/schema.sql`](supabase/schema.sql) trong **Supabase SQL Editor** và xem hướng dẫn chi tiết từng bước tại [**`docs/DATABASE_SETUP.md`**](docs/DATABASE_SETUP.md).
 
 ### 4. Đóng gói Desktop (Windows) & Mobile (Android)
 

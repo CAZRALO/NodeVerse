@@ -125,6 +125,7 @@ interface RemoteNodeRow {
   icon?: string | null;
   status?: NodeStatus | null;
   url?: string | null;
+  linked_board_id?: string | null;
   collapsed?: boolean | null;
   position_2d: { x: number; y: number };
   created_at: number;
@@ -184,6 +185,7 @@ function toNodeData(row: RemoteNodeRow): NodeData {
     icon: row.icon ?? undefined,
     status: row.status ?? undefined,
     url: row.url ?? undefined,
+    linkedBoardId: row.linked_board_id ?? undefined,
     collapsed: Boolean(row.collapsed),
     position2D: {
       x: sanitizeCoordinate(row.position_2d?.x, 100),
@@ -323,6 +325,233 @@ function writeSyncCursor(userId: string, cursor: number): void {
   }
 }
 
+export function clearSyncCursor(userId?: string): void {
+  try {
+    if (userId) {
+      localStorage.removeItem(`${SYNC_CURSOR_PREFIX}${userId}`);
+      return;
+    }
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(SYNC_CURSOR_PREFIX)) {
+        toRemove.push(key);
+      }
+    }
+    for (const key of toRemove) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export interface SupabaseDiagnosticResult {
+  ok: boolean;
+  configured: boolean;
+  reachable: boolean;
+  authenticated: boolean;
+  userEmail: string | null;
+  schemaReady: boolean;
+  schemaVersion: number | null;
+  missingTables: string[];
+  hasLinkedBoardId: boolean;
+  latencyMs: number;
+  error?: string;
+}
+
+const CORE_PROBE_TABLES = [
+  'nexus_boards',
+  'nexus_nodes',
+  'nv_forum_posts',
+  'nv_shared_mindmaps',
+] as const;
+
+export async function testSupabaseConnection(): Promise<SupabaseDiagnosticResult> {
+  const cfg = getSavedSupabaseConfig();
+  if (!cfg.url || !cfg.anonKey || !isValidSupabaseUrl(cfg.url)) {
+    return {
+      ok: false,
+      configured: false,
+      reachable: false,
+      authenticated: false,
+      userEmail: null,
+      schemaReady: false,
+      schemaVersion: null,
+      missingTables: [],
+      hasLinkedBoardId: false,
+      latencyMs: 0,
+      error: !cfg.url || !cfg.anonKey
+        ? getTranslations(useSettingsStore.getState().locale).store.syncNeedConfig
+        : getTranslations(useSettingsStore.getState().locale).syncModal.invalidUrl,
+    };
+  }
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      configured: false,
+      reachable: false,
+      authenticated: false,
+      userEmail: null,
+      schemaReady: false,
+      schemaVersion: null,
+      missingTables: [],
+      hasLinkedBoardId: false,
+      latencyMs: 0,
+      error: getTranslations(useSettingsStore.getState().locale).store.syncNeedConfig,
+    };
+  }
+
+  const started = Date.now();
+  try {
+    let authenticated = false;
+    let userEmail: string | null = null;
+    if (typeof client.auth.getSession === 'function') {
+      const { data: sessData, error: sessErr } = await client.auth.getSession();
+      if (sessErr) {
+        return {
+          ok: false,
+          configured: true,
+          reachable: false,
+          authenticated: false,
+          userEmail: null,
+          schemaReady: false,
+          schemaVersion: null,
+          missingTables: [],
+          hasLinkedBoardId: false,
+          latencyMs: Date.now() - started,
+          error: sessErr.message,
+        };
+      }
+      if (sessData?.session?.user) {
+        authenticated = true;
+        userEmail = sessData.session.user.email ?? null;
+      }
+    } else if (typeof client.auth.getUser === 'function') {
+      const { data: userData } = await client.auth.getUser();
+      if (userData?.user) {
+        authenticated = true;
+        userEmail = userData.user.email ?? null;
+      }
+    }
+
+    if (typeof client.rpc === 'function') {
+      const rpcRes = await client.rpc('nv_healthcheck');
+      const latencyMs = Date.now() - started;
+
+      if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+        const payload = rpcRes.data as {
+          ok?: boolean;
+          schema_version?: number;
+          missing_tables?: unknown;
+          has_linked_board_id?: boolean;
+        };
+        const missingTables = Array.isArray(payload.missing_tables)
+          ? payload.missing_tables.filter((t): t is string => typeof t === 'string')
+          : [];
+        const hasLinkedBoardId = Boolean(payload.has_linked_board_id);
+        const schemaReady = Boolean(payload.ok) && missingTables.length === 0;
+        return {
+          ok: schemaReady,
+          configured: true,
+          reachable: true,
+          authenticated,
+          userEmail,
+          schemaReady,
+          schemaVersion:
+            typeof payload.schema_version === 'number' ? payload.schema_version : 2,
+          missingTables,
+          hasLinkedBoardId,
+          latencyMs,
+        };
+      }
+
+      // If nv_healthcheck RPC is missing (legacy DB / schema not yet applied), probe core tables
+      const missingTables: string[] = [];
+      let reachable = true;
+      let probeErrMsg: string | undefined;
+
+      for (const table of CORE_PROBE_TABLES) {
+        try {
+          const res = await client.from(table).select('id').limit(1);
+          if (res.error) {
+            const msg = res.error.message ?? '';
+            if (/fetch|network|timeout|enotfound/i.test(msg)) {
+              reachable = false;
+              probeErrMsg = msg;
+              break;
+            }
+            missingTables.push(table);
+          }
+        } catch (err) {
+          reachable = false;
+          probeErrMsg = err instanceof Error ? err.message : 'Network error';
+          break;
+        }
+      }
+
+      if (!reachable) {
+        return {
+          ok: false,
+          configured: true,
+          reachable: false,
+          authenticated,
+          userEmail,
+          schemaReady: false,
+          schemaVersion: null,
+          missingTables: [],
+          hasLinkedBoardId: false,
+          latencyMs: Date.now() - started,
+          error: probeErrMsg || rpcRes.error?.message,
+        };
+      }
+
+      return {
+        ok: false,
+        configured: true,
+        reachable: true,
+        authenticated,
+        userEmail,
+        schemaReady: false,
+        schemaVersion: missingTables.length === 0 ? 1 : null,
+        missingTables,
+        hasLinkedBoardId: false,
+        latencyMs: Date.now() - started,
+        error: rpcRes.error?.message,
+      };
+    }
+
+    return {
+      ok: true,
+      configured: true,
+      reachable: true,
+      authenticated,
+      userEmail,
+      schemaReady: true,
+      schemaVersion: null,
+      missingTables: [],
+      hasLinkedBoardId: false,
+      latencyMs: Date.now() - started,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: true,
+      reachable: false,
+      authenticated: false,
+      userEmail: null,
+      schemaReady: false,
+      schemaVersion: null,
+      missingTables: [],
+      hasLinkedBoardId: false,
+      latencyMs: Date.now() - started,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
 async function selectTableForUser(
   client: SupabaseClient,
   table: string,
@@ -339,7 +568,7 @@ async function selectTableForUser(
   return baseQuery;
 }
 
-export async function performTwoWaySync(): Promise<{
+export async function performTwoWaySync(options?: { fullSync?: boolean }): Promise<{
   pushed: number;
   pulled: number;
   merged: { boards: BoardData[]; nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] };
@@ -352,7 +581,10 @@ export async function performTwoWaySync(): Promise<{
   }
 
   const userId = authData.user.id;
-  const cursor = readSyncCursor(userId);
+  if (options?.fullSync) {
+    clearSyncCursor(userId);
+  }
+  const cursor = options?.fullSync ? 0 : readSyncCursor(userId);
   const local = await loadAllLocalRecords();
 
   // 1. PULL FIRST (Pull-Merge-Push ensures stale offline writes never overwrite newer remote state)
@@ -438,6 +670,7 @@ export async function performTwoWaySync(): Promise<{
         icon: n.icon ?? null,
         status: n.status ?? null,
         url: n.url ?? null,
+        linked_board_id: n.linkedBoardId ?? null,
         collapsed: Boolean(n.collapsed),
         position_2d: n.position2D,
         created_at: n.createdAt,

@@ -6,7 +6,9 @@ import { DesktopSidebar } from './components/layout/DesktopSidebar';
 import { MobileBottomBar } from './components/layout/MobileBottomBar';
 import { TabletFloatingBar } from './components/layout/TabletFloatingBar';
 import { TopBar } from './components/layout/TopBar';
+import { VaultDrawer } from './components/layout/VaultDrawer';
 import type { AiModalTab } from './components/ui/AiAssistantModal';
+import type { AiStudioTab } from './components/ui/AiStudioPanel';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { IncomingShareModal } from './components/ui/IncomingShareModal';
 import { InspectorPanel } from './components/ui/InspectorPanel';
@@ -16,6 +18,7 @@ import { useCommunityStore } from './store/useCommunityStore';
 import { useGraphStore } from './store/useGraphStore';
 import { useSettingsStore } from './store/useSettingsStore';
 import { useSyncStore } from './store/useSyncStore';
+import { useMediaQuery } from './utils/useMediaQuery';
 
 const Canvas3D = lazy(() =>
   import('./components/canvas3d/Canvas3D').then((m) => ({ default: m.Canvas3D })),
@@ -47,7 +50,9 @@ const CommandPalette = lazy(() =>
 
 export function App(): React.ReactElement {
   const t = useI18n();
+  const { isDesktop } = useMediaQuery();
   const initSettings = useSettingsStore((s) => s.initSettings);
+  const setRightStudioTab = useSettingsStore((s) => s.setRightStudioTab);
   const initialized = useGraphStore((s) => s.initialized);
   const viewMode = useGraphStore((s) => s.viewMode);
   const setViewMode = useGraphStore((s) => s.setViewMode);
@@ -71,14 +76,26 @@ export function App(): React.ReactElement {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiTab, setAiTab] = useState<AiModalTab>('generate');
+  const [studioAiTab, setStudioAiTab] = useState<AiStudioTab>('ask');
+  const [studioTriggerTick, setStudioTriggerTick] = useState(0);
   const [aiTargetNodeId, setAiTargetNodeId] = useState<string | null>(null);
+  const [mobileVaultOpen, setMobileVaultOpen] = useState(false);
   const [publishPromptTick, setPublishPromptTick] = useState(0);
 
-  const openAiAssistant = useCallback((tab: AiModalTab = 'generate', nodeId?: string | null) => {
-    setAiTab(tab);
-    setAiTargetNodeId(nodeId ?? null);
-    setAiOpen(true);
-  }, []);
+  const openAiAssistant = useCallback(
+    (tab: AiModalTab = 'ask', nodeId?: string | null) => {
+      setAiTargetNodeId(nodeId ?? null);
+      if (isDesktop && viewMode !== 'forum' && tab !== 'connectors') {
+        setStudioAiTab(tab);
+        setStudioTriggerTick((v) => v + 1);
+        setRightStudioTab('ai');
+        return;
+      }
+      setAiTab(tab);
+      setAiOpen(true);
+    },
+    [isDesktop, viewMode, setRightStudioTab],
+  );
 
   useEffect(() => {
     initSettings();
@@ -121,16 +138,18 @@ export function App(): React.ReactElement {
   const isForum = viewMode === 'forum';
 
   return (
-    <ReactFlowProvider>
-      <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[var(--nv-canvas)] text-[var(--nv-text)]">
+    <ErrorBoundary fallbackTitle={t.errorBoundary.fallbackTitle}>
+      <ReactFlowProvider>
+        <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[var(--nv-canvas)] text-[var(--nv-text)]">
         <TopBar
           onOpenExport={() => setExportOpen(true)}
           onOpenSync={() => setSyncOpen(true)}
           onOpenHelp={() => setHelpOpen(true)}
           onOpenShare={() => setShareOpen(true)}
           onOpenAuth={() => setAuthOpen(true)}
-          onOpenAi={() => openAiAssistant('generate')}
+          onOpenAi={() => openAiAssistant('ask')}
           onOpenCommandPalette={() => setPaletteOpen(true)}
+          onOpenMobileVault={() => setMobileVaultOpen(true)}
         />
 
         {dbError && (
@@ -155,11 +174,17 @@ export function App(): React.ReactElement {
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           {!isForum && (
-            <DesktopSidebar
-              onOpenExport={() => setExportOpen(true)}
-              onOpenSync={() => setSyncOpen(true)}
-              onOpenAi={() => openAiAssistant('generate')}
-            />
+            <>
+              <DesktopSidebar
+                onOpenExport={() => setExportOpen(true)}
+                onOpenSync={() => setSyncOpen(true)}
+                onOpenAi={() => openAiAssistant('ask')}
+              />
+              <VaultDrawer
+                mobileOpen={mobileVaultOpen}
+                onCloseMobile={() => setMobileVaultOpen(false)}
+              />
+            </>
           )}
 
           <main className="relative min-w-0 flex-1 overflow-hidden">
@@ -168,18 +193,23 @@ export function App(): React.ReactElement {
                 {t.app.loadingDb}
               </div>
             ) : isForum ? (
-              <Suspense
-                fallback={
-                  <div className="flex h-full w-full items-center justify-center bg-[var(--nv-canvas)] text-sm text-[var(--nv-text-muted)]">
-                    {t.app.loadingDb}
-                  </div>
-                }
+              <ErrorBoundary
+                fallbackTitle={t.errorBoundary.fallbackTitle}
+                onResetTo2D={() => setViewMode('2d')}
               >
-                <ForumView
-                  onOpenAuth={() => setAuthOpen(true)}
-                  publishPromptTick={publishPromptTick}
-                />
-              </Suspense>
+                <Suspense
+                  fallback={
+                    <div className="flex h-full w-full items-center justify-center bg-[var(--nv-canvas)] text-sm text-[var(--nv-text-muted)]">
+                      {t.app.loadingDb}
+                    </div>
+                  }
+                >
+                  <ForumView
+                    onOpenAuth={() => setAuthOpen(true)}
+                    publishPromptTick={publishPromptTick}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             ) : (
               <ErrorBoundary
                 fallbackTitle={
@@ -203,10 +233,17 @@ export function App(): React.ReactElement {
               </ErrorBoundary>
             )}
 
-            {!isForum && <TabletFloatingBar onOpenAi={() => openAiAssistant('generate')} />}
+            {!isForum && <TabletFloatingBar onOpenAi={() => openAiAssistant('ask')} />}
           </main>
 
-          {!isForum && <InspectorPanel />}
+          {!isForum && (
+            <InspectorPanel
+              aiTab={studioAiTab}
+              aiTargetNodeId={aiTargetNodeId}
+              aiTriggerTick={studioTriggerTick}
+              onOpenConnectorsHub={() => openAiAssistant('connectors')}
+            />
+          )}
         </div>
 
         {!isForum && <MobileBottomBar />}
@@ -261,7 +298,8 @@ export function App(): React.ReactElement {
         </Suspense>
         <IncomingShareModal />
       </div>
-    </ReactFlowProvider>
+      </ReactFlowProvider>
+    </ErrorBoundary>
   );
 }
 

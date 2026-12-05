@@ -25,6 +25,7 @@ export interface NodeData {
   icon?: string;
   status?: NodeStatus;
   url?: string;
+  linkedBoardId?: string;
   collapsed?: boolean;
   position2D: { x: number; y: number };
   createdAt: number;

@@ -1,10 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
+  BookOpen,
   Check,
+  CheckCircle2,
   ChevronDown,
   Cloud,
   CloudOff,
   Copy,
+  Database,
+  ExternalLink,
   KeyRound,
   Link2,
   LogOut,
@@ -53,11 +59,15 @@ export function SyncModal({
   const lastError = useSyncStore((s) => s.lastError);
   const lastSummary = useSyncStore((s) => s.lastSummary);
   const config = useSyncStore((s) => s.config);
+  const diagnostics = useSyncStore((s) => s.diagnostics);
+  const checkingConnection = useSyncStore((s) => s.checkingConnection);
   const updateConfig = useSyncStore((s) => s.updateConfig);
+  const testConnection = useSyncStore((s) => s.testConnection);
   const signIn = useSyncStore((s) => s.signIn);
   const signUp = useSyncStore((s) => s.signUp);
   const signOut = useSyncStore((s) => s.signOut);
   const syncNow = useSyncStore((s) => s.syncNow);
+  const forceFullSync = useSyncStore((s) => s.forceFullSync);
 
   const activeProvider = useSyncStore((s) => s.activeProvider);
   const setActiveProvider = useSyncStore((s) => s.setActiveProvider);
@@ -77,6 +87,7 @@ export function SyncModal({
   const [password, setPassword] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [copiedSql, setCopiedSql] = useState(false);
+  const [showSetupGuide, setShowSetupGuide] = useState(false);
 
   // Cloud Drive form state
   const [clientIdInput, setClientIdInput] = useState('');
@@ -123,6 +134,17 @@ export function SyncModal({
     syncState === 'syncing' ||
     DRIVE_PROVIDER_IDS.some((id) => driveStatuses[id].syncState === 'syncing');
 
+  const mapSupabaseAuthError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : '';
+    const lower = raw.toLowerCase();
+    if (lower.includes('invalid login credentials')) return t.authModal.errInvalidCredentials;
+    if (lower.includes('email not confirmed')) return t.authModal.errEmailNotConfirmed;
+    if (lower.includes('already registered')) return t.authModal.errEmailExists;
+    if (lower.includes('rate limit')) return t.authModal.errRateLimited;
+    if (lower.includes('failed to fetch') || lower.includes('network')) return t.authModal.errNetwork;
+    return raw || t.syncModal.authError;
+  };
+
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalErr(null);
@@ -138,6 +160,20 @@ export function SyncModal({
     } catch (err) {
       setLocalErr(err instanceof Error ? err.message : t.syncModal.saveConfigError);
     }
+  };
+
+  const handleTestConnection = async () => {
+    setLocalErr(null);
+    setLocalMsg(null);
+    const trimmedUrl = url.trim();
+    if (trimmedUrl !== config.url || anonKey.trim() !== config.anonKey) {
+      if (trimmedUrl && !isValidSupabaseUrl(trimmedUrl)) {
+        setLocalErr(t.syncModal.invalidUrl);
+        return;
+      }
+      await updateConfig({ url: trimmedUrl, anonKey: anonKey.trim() });
+    }
+    await testConnection();
   };
 
   const handleCopySql = async () => {
@@ -173,7 +209,7 @@ export function SyncModal({
         await signUp(email.trim(), password);
       }
     } catch (err) {
-      setLocalErr(err instanceof Error ? err.message : t.syncModal.authError);
+      setLocalErr(mapSupabaseAuthError(err));
     }
   };
 
@@ -509,18 +545,30 @@ export function SyncModal({
           </div>
 
           {userEmail && (
-            <button
-              type="button"
-              onClick={() => void syncNow()}
-              disabled={syncState === 'syncing' || !isOnline}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-40"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              {t.syncModal.syncBtn}
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void forceFullSync()}
+                disabled={syncState === 'syncing' || !isOnline}
+                title={t.syncModal.fullResyncBtn}
+                className="inline-flex items-center gap-1 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)] disabled:opacity-40"
+              >
+                <Database className="h-3 w-3 text-[var(--nv-accent)]" aria-hidden="true" />
+                {t.syncModal.fullResyncBtn}
+              </button>
+              <button
+                type="button"
+                onClick={() => void syncNow()}
+                disabled={syncState === 'syncing' || !isOnline}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-40"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                {t.syncModal.syncBtn}
+              </button>
+            </div>
           )}
         </div>
 
@@ -590,20 +638,133 @@ export function SyncModal({
               className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
             />
           </div>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] text-[var(--nv-text-muted)]">
               {t.syncModal.schemaHintPrefix}{' '}
               <code className="text-[var(--nv-accent)]">supabase/schema.sql</code>{' '}
               {t.syncModal.schemaHintSuffix}
             </span>
-            <button
-              type="submit"
-              className="shrink-0 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)]"
-            >
-              {t.syncModal.saveConfigBtn}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleTestConnection()}
+                disabled={checkingConnection || !isOnline}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--nv-accent)] hover:border-[var(--nv-accent)] disabled:opacity-40"
+              >
+                <Activity
+                  className={`h-3.5 w-3.5 ${checkingConnection ? 'animate-pulse' : ''}`}
+                  aria-hidden="true"
+                />
+                {checkingConnection ? t.syncModal.testingConnection : t.syncModal.testConnectionBtn}
+              </button>
+              <button
+                type="submit"
+                className="shrink-0 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)]"
+              >
+                {t.syncModal.saveConfigBtn}
+              </button>
+            </div>
           </div>
+
+          {diagnostics && (
+            <div
+              role="status"
+              className={`space-y-1.5 rounded-xl border px-3 py-2.5 text-[11px] ${
+                diagnostics.ok
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-[var(--nv-text)]'
+                  : diagnostics.reachable
+                    ? 'border-amber-500/40 bg-amber-500/10 text-[var(--nv-text)]'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-500'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                <span className="inline-flex items-center gap-1.5">
+                  {diagnostics.ok ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+                  ) : (
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                  )}
+                  {t.syncModal.diagHeading}:{' '}
+                  {diagnostics.reachable ? t.syncModal.diagReachable : t.syncModal.diagUnreachable}
+                </span>
+                {diagnostics.reachable && (
+                  <span className="font-mono text-[10px] text-[var(--nv-text-muted)]">
+                    {t.syncModal.diagLatency(diagnostics.latencyMs)}
+                  </span>
+                )}
+              </div>
+              {diagnostics.reachable && (
+                <div className="space-y-0.5 text-[var(--nv-text-muted)]">
+                  <div>
+                    {diagnostics.schemaReady
+                      ? t.syncModal.diagSchemaReady
+                      : diagnostics.schemaVersion === 1
+                        ? t.syncModal.diagSchemaOutdated
+                        : t.syncModal.diagSchemaMissing}
+                  </div>
+                  {diagnostics.missingTables.length > 0 && (
+                    <div className="font-mono text-[10px] text-amber-500">
+                      {t.syncModal.diagMissingTables(diagnostics.missingTables)}
+                    </div>
+                  )}
+                  <div>
+                    {diagnostics.authenticated && diagnostics.userEmail
+                      ? t.syncModal.diagAuthSignedIn(diagnostics.userEmail)
+                      : t.syncModal.diagAuthGuest}
+                  </div>
+                </div>
+              )}
+              {diagnostics.error && !diagnostics.ok && (
+                <div className="font-mono text-[10px] opacity-90">{diagnostics.error}</div>
+              )}
+            </div>
+          )}
         </form>
+
+        {/* Collapsible 4-Step Supabase Database Setup Guide */}
+        <div className="rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)]">
+          <button
+            type="button"
+            aria-expanded={showSetupGuide}
+            onClick={() => setShowSetupGuide((v) => !v)}
+            className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-medium text-[var(--nv-text)]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <BookOpen className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
+              {t.syncModal.setupGuideToggle}
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-[var(--nv-text-muted)] transition-transform ${
+                showSetupGuide ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
+          </button>
+
+          {showSetupGuide && (
+            <div className="space-y-2.5 border-t border-[var(--nv-border)] p-4 text-xs text-[var(--nv-text-muted)]">
+              <ol className="space-y-1.5 leading-relaxed">
+                {t.syncModal.setupSteps.map((step, idx) => (
+                  <li key={idx}>{step}</li>
+                ))}
+              </ol>
+              <p className="rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-[11px]">
+                {t.syncModal.diagEnvHint}
+              </p>
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <a
+                  href="https://supabase.com/dashboard"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-[11px] font-medium text-[var(--nv-accent)] hover:border-[var(--nv-accent)]"
+                >
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  {t.syncModal.openSupabaseDashboard}
+                </a>
+              </div>
+            </div>
+          )}
+        </div>
 
         {userEmail ? (
           <div className="flex items-center justify-between rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-4 text-xs">

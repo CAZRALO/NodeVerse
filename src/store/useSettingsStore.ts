@@ -4,11 +4,13 @@ export type Locale = 'vi' | 'en';
 export type ThemeScheme = 'light' | 'dark';
 export type EdgeCurveStyle = 'organic' | 'step';
 export type CanvasGridStyle = 'dots' | 'lines' | 'none';
+export type RightStudioTab = 'inspector' | 'ai';
 
 const COLOR_SCHEME_KEY = 'color-scheme';
 const LOCALE_KEY = 'nodeverse_locale';
 const EDGE_CURVE_KEY = 'nodeverse_edge_curve';
 const CANVAS_GRID_KEY = 'nodeverse_canvas_grid';
+const VAULT_DRAWER_KEY = 'nodeverse_vault_drawer_open';
 
 export function getSystemTheme(): ThemeScheme {
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -53,6 +55,17 @@ function readStoredCanvasGrid(): CanvasGridStyle {
   }
 }
 
+function readStoredVaultDrawerOpen(): boolean {
+  try {
+    const val = localStorage.getItem(VAULT_DRAWER_KEY);
+    if (val === 'false') return false;
+    if (val === 'true') return true;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 function applyMetaColorScheme(override: ThemeScheme | null): void {
   if (typeof document === 'undefined') return;
   const meta = document.querySelector('meta[name="color-scheme"]');
@@ -72,6 +85,8 @@ interface SettingsState {
   resolvedTheme: ThemeScheme;
   edgeCurveStyle: EdgeCurveStyle;
   canvasGridStyle: CanvasGridStyle;
+  vaultDrawerOpen: boolean;
+  rightStudioTab: RightStudioTab;
 
   initSettings: () => void;
   setLocale: (locale: Locale) => void;
@@ -81,6 +96,9 @@ interface SettingsState {
   toggleEdgeCurveStyle: () => void;
   setCanvasGridStyle: (style: CanvasGridStyle) => void;
   cycleCanvasGridStyle: () => void;
+  setVaultDrawerOpen: (open: boolean) => void;
+  toggleVaultDrawer: () => void;
+  setRightStudioTab: (tab: RightStudioTab) => void;
 }
 
 let settingsInitialized = false;
@@ -91,6 +109,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
   const initialLocale = readStoredLocale();
   const initialEdgeCurve = readStoredEdgeCurve();
   const initialCanvasGrid = readStoredCanvasGrid();
+  const initialVaultDrawerOpen = readStoredVaultDrawerOpen();
 
   return {
     locale: initialLocale,
@@ -98,6 +117,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     resolvedTheme: initialResolved,
     edgeCurveStyle: initialEdgeCurve,
     canvasGridStyle: initialCanvasGrid,
+    vaultDrawerOpen: initialVaultDrawerOpen,
+    rightStudioTab: 'inspector',
 
     initSettings: () => {
       const override = readStoredScheme();
@@ -105,6 +126,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
       const locale = readStoredLocale();
       const edgeCurveStyle = readStoredEdgeCurve();
       const canvasGridStyle = readStoredCanvasGrid();
+      const vaultDrawerOpen = readStoredVaultDrawerOpen();
       applyMetaColorScheme(override);
       applyDocumentLang(locale);
       set({
@@ -113,6 +135,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
         locale,
         edgeCurveStyle,
         canvasGridStyle,
+        vaultDrawerOpen,
       });
 
       if (settingsInitialized || typeof window === 'undefined') return;
@@ -219,6 +242,23 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
       const next: CanvasGridStyle =
         current === 'dots' ? 'lines' : current === 'lines' ? 'none' : 'dots';
       get().setCanvasGridStyle(next);
+    },
+
+    setVaultDrawerOpen: (open) => {
+      try {
+        localStorage.setItem(VAULT_DRAWER_KEY, String(open));
+      } catch {
+        // Ignore storage errors
+      }
+      set({ vaultDrawerOpen: open });
+    },
+
+    toggleVaultDrawer: () => {
+      get().setVaultDrawerOpen(!get().vaultDrawerOpen);
+    },
+
+    setRightStudioTab: (tab) => {
+      set({ rightStudioTab: tab });
     },
   };
 });

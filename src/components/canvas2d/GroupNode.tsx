@@ -73,10 +73,10 @@ function GroupNodeComponent({ data, selected }: NodeProps<GroupFlowNode>): React
             width: COLLAPSED_GROUP_WIDTH,
             height: COLLAPSED_GROUP_HEIGHT,
             borderColor: selected ? 'var(--nv-emerald)' : group.color,
-            background: `linear-gradient(155deg, ${group.color}18 0%, var(--nv-surface) 58%)`,
+            background: `linear-gradient(155deg var(--in-oklab), ${group.color}1f 0%, var(--nv-surface) 60%)`,
             boxShadow: selected
-              ? `0 0 0 2px ${group.color}44, var(--nv-shadow-md)`
-              : 'var(--nv-shadow-md)',
+              ? `var(--nv-inner-highlight), 0 0 0 2px ${group.color}44, var(--nv-shadow-md)`
+              : 'var(--nv-inner-highlight), var(--nv-shadow-md)',
           }}
           className="relative flex flex-col justify-between rounded-2xl border-2 p-3 backdrop-blur-md"
         >
@@ -131,11 +131,13 @@ function GroupNodeComponent({ data, selected }: NodeProps<GroupFlowNode>): React
       style={{
         width,
         height,
-        borderColor: selected ? 'var(--nv-emerald)' : `${group.color}88`,
-        backgroundColor: `${group.color}12`,
-        boxShadow: `inset 0 1px 0 ${group.color}28`,
+        borderColor: selected ? 'var(--nv-emerald)' : `${group.color}66`,
+        backgroundColor: `${group.color}0e`,
+        boxShadow: selected
+          ? `var(--nv-inner-highlight), 0 0 0 2px ${group.color}38, var(--nv-shadow-md)`
+          : `var(--nv-inner-highlight), var(--nv-shadow-sm)`,
       }}
-      className="relative rounded-2xl border-[1.5px] border-dashed backdrop-blur-[2px] transition-colors"
+      className="relative rounded-2xl border backdrop-blur-[3px] transition-colors"
     >
       {/* Header bar */}
       <div
@@ -148,10 +150,10 @@ function GroupNodeComponent({ data, selected }: NodeProps<GroupFlowNode>): React
           setEditing(true);
         }}
         style={{
-          backgroundColor: `${group.color}22`,
-          borderBottomColor: `${group.color}33`,
+          background: `linear-gradient(90deg var(--in-oklab), ${group.color}24, ${group.color}0d)`,
+          borderBottomColor: `${group.color}2e`,
         }}
-        className="flex items-center justify-between gap-2 rounded-t-[14px] border-b px-3 py-2"
+        className="flex items-center justify-between gap-2 rounded-t-[15px] border-b px-3 py-2"
       >
         <div className="flex min-w-0 items-center gap-2">
           <span

@@ -760,6 +760,10 @@ export function parseAndValidateGraphJson(rawText: string):
         icon: typeof n.icon === 'string' && n.icon.trim() ? n.icon.trim().slice(0, 8) : undefined,
         status: rawStatus,
         url: rawUrl,
+        linkedBoardId:
+          typeof n.linkedBoardId === 'string' && n.linkedBoardId.trim()
+            ? n.linkedBoardId.trim()
+            : undefined,
         collapsed: typeof n.collapsed === 'boolean' ? n.collapsed : undefined,
         position2D: {
           x: sanitizeCoordinate(posObj?.x, 120 + (idx % 4) * 240),

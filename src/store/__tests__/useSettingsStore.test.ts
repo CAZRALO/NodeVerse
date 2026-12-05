@@ -140,6 +140,18 @@ describe('useSettingsStore & VI/EN translations', () => {
     expect(useSettingsStore.getState().canvasGridStyle).toBe('dots');
   });
 
+  it('persists vaultDrawerOpen toggle and updates rightStudioTab', async () => {
+    const { useSettingsStore } = await import('../useSettingsStore');
+    useSettingsStore.setState({ vaultDrawerOpen: true, rightStudioTab: 'inspector' });
+
+    useSettingsStore.getState().toggleVaultDrawer();
+    expect(useSettingsStore.getState().vaultDrawerOpen).toBe(false);
+    expect(storageMap.get('nodeverse_vault_drawer_open')).toBe('false');
+
+    useSettingsStore.getState().setRightStudioTab('ai');
+    expect(useSettingsStore.getState().rightStudioTab).toBe('ai');
+  });
+
   it('has 100% key parity between Vietnamese and English translation dictionaries', () => {
     const viKeys = collectLeafKeys(TRANSLATIONS.vi as unknown as Record<string, unknown>);
     const enKeys = collectLeafKeys(TRANSLATIONS.en as unknown as Record<string, unknown>);

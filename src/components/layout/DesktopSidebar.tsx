@@ -2,13 +2,12 @@ import React, { useRef } from 'react';
 import {
   AlignHorizontalSpaceAround,
   AlignVerticalSpaceAround,
-  Cloud,
-  Download,
   FolderPlus,
   GitFork,
   GraduationCap,
   Lasso,
   Maximize2,
+  PanelLeft,
   Play,
   Plus,
   Redo2,
@@ -22,14 +21,12 @@ import { useAddNodeAtCenter } from '../../utils/useAddNodeAtCenter';
 import { useToolbarRoving } from '../../utils/useToolbarRoving';
 
 interface DesktopSidebarProps {
-  onOpenExport: () => void;
-  onOpenSync: () => void;
+  onOpenExport?: () => void;
+  onOpenSync?: () => void;
   onOpenAi: () => void;
 }
 
 export function DesktopSidebar({
-  onOpenExport,
-  onOpenSync,
   onOpenAi,
 }: DesktopSidebarProps): React.ReactElement {
   const t = useI18n();
@@ -44,6 +41,8 @@ export function DesktopSidebar({
   const canRedo = useGraphStore((s) => s.future.length > 0);
   const presentationMode = useGraphStore((s) => s.presentationMode);
   const studyMode = useGraphStore((s) => s.studyMode);
+  const vaultDrawerOpen = useSettingsStore((s) => s.vaultDrawerOpen);
+  const toggleVaultDrawer = useSettingsStore((s) => s.toggleVaultDrawer);
 
   const addChildNode = useGraphStore((s) => s.addChildNode);
   const setLassoMode = useGraphStore((s) => s.setLassoMode);
@@ -62,22 +61,40 @@ export function DesktopSidebar({
   const is2D = viewMode === '2d';
 
   return (
-    <aside className="hidden h-full w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--nv-border)] bg-[var(--nv-chrome)] py-3 backdrop-blur-xl lg:flex">
-      <div
-        ref={toolbarRef}
-        role="toolbar"
-        aria-orientation="vertical"
-        aria-label={t.toolbar.desktopAria}
-        {...({ focusgroup: 'toolbar wrap block' } as Record<string, string>)}
-        className="flex flex-col items-center gap-1.5"
-      >
-        <div role="group" aria-label={t.toolbar.groupCreateSelect} className="flex flex-col items-center gap-1.5">
+    <aside className="nexus-scroll nv-studio-panel hidden h-full w-12 shrink-0 flex-col items-center justify-between overflow-y-auto border-r border-[var(--nv-chrome-border)] py-2.5 lg:flex">
+      <div className="flex flex-col items-center gap-1.5">
+        <button
+          type="button"
+          aria-pressed={vaultDrawerOpen}
+          onClick={toggleVaultDrawer}
+          title={t.topBar.toggleVaultDrawer}
+          aria-label={t.topBar.toggleVaultDrawer}
+          className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+            vaultDrawerOpen
+              ? 'border-[var(--nv-pressed-border)] bg-[var(--nv-pressed-bg)] text-[var(--nv-pressed-text)]'
+              : 'nv-ghost-btn'
+          }`}
+        >
+          <PanelLeft className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        <span role="separator" aria-orientation="horizontal" className="my-0.5 w-6 border-t border-[var(--nv-border)]" />
+
+        <div
+          ref={toolbarRef}
+          role="toolbar"
+          aria-orientation="vertical"
+          aria-label={t.toolbar.desktopAria}
+          {...({ focusgroup: 'toolbar wrap block' } as Record<string, string>)}
+          className="flex flex-col items-center gap-1.5"
+        >
+        <div role="group" aria-label={t.toolbar.groupCreateSelect} className="flex flex-col items-center gap-1">
           <button
             type="button"
             onClick={handleAddCenterNode}
             title={t.toolbar.addNode}
             aria-label={t.toolbar.addNode}
-            className="toolbar-btn-hover flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--nv-emerald)] transition"
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-emerald)] transition"
           >
             <Plus className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -91,9 +108,9 @@ export function DesktopSidebar({
             }}
             title={t.toolbar.addChildTooltip}
             aria-label={t.toolbar.addChild}
-            className="toolbar-btn-hover flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
           >
-            <GitFork className="h-4.5 w-4.5" aria-hidden="true" />
+            <GitFork className="h-4 w-4" aria-hidden="true" />
           </button>
 
           <button
@@ -106,9 +123,9 @@ export function DesktopSidebar({
             }}
             title={t.toolbar.lassoTooltip}
             aria-label={t.toolbar.lasso}
-            className="toolbar-btn-hover flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
           >
-            <Lasso className="h-4.5 w-4.5" aria-hidden="true" />
+            <Lasso className="h-4 w-4" aria-hidden="true" />
           </button>
 
           <button
@@ -120,23 +137,23 @@ export function DesktopSidebar({
             }}
             title={t.toolbar.groupSelectedTooltip}
             aria-label={t.toolbar.groupSelected}
-            className="toolbar-btn-hover flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
           >
-            <FolderPlus className="h-4.5 w-4.5" aria-hidden="true" />
+            <FolderPlus className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <span role="separator" aria-orientation="horizontal" className="my-1 w-7 border-t" />
+        <span role="separator" aria-orientation="horizontal" className="my-1 w-6 border-t" />
 
-        <div role="group" aria-label={t.toolbar.groupLayout} className="flex flex-col items-center gap-1.5">
+        <div role="group" aria-label={t.toolbar.groupLayout} className="flex flex-col items-center gap-1">
           <button
             type="button"
             onClick={() => applyAutoLayout('LR')}
             title={t.toolbar.layoutLrTooltip}
             aria-label={t.toolbar.layoutLr}
-            className="toolbar-btn-hover flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
           >
-            <AlignHorizontalSpaceAround className="h-4.5 w-4.5" aria-hidden="true" />
+            <AlignHorizontalSpaceAround className="h-4 w-4" aria-hidden="true" />
           </button>
 
           <button
@@ -144,9 +161,9 @@ export function DesktopSidebar({
             onClick={() => applyAutoLayout('TB')}
             title={t.toolbar.layoutTbTooltip}
             aria-label={t.toolbar.layoutTb}
-            className="toolbar-btn-hover flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
           >
-            <AlignVerticalSpaceAround className="h-4.5 w-4.5" aria-hidden="true" />
+            <AlignVerticalSpaceAround className="h-4 w-4" aria-hidden="true" />
           </button>
 
           <button
@@ -158,15 +175,15 @@ export function DesktopSidebar({
             }}
             title={t.toolbar.fitView}
             aria-label={t.toolbar.fitView}
-            className="toolbar-btn-hover flex h-10 w-10 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
           >
-            <Maximize2 className="h-4.5 w-4.5" aria-hidden="true" />
+            <Maximize2 className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <span role="separator" aria-orientation="horizontal" className="my-1 w-7 border-t" />
+        <span role="separator" aria-orientation="horizontal" className="my-1 w-6 border-t" />
 
-        <div role="group" aria-label={t.toolbar.groupBackupSync} className="flex flex-col items-center gap-1.5">
+        <div role="group" aria-label="History & Modes" className="flex flex-col items-center gap-1">
           <button
             type="button"
             aria-disabled={!canUndo}
@@ -221,32 +238,13 @@ export function DesktopSidebar({
           <button
             type="button"
             onClick={onOpenAi}
-            title={isVi ? 'Trợ lý AI' : 'AI Assistant'}
-            aria-label={isVi ? 'Trợ lý AI' : 'AI Assistant'}
-            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-purple-400 transition"
+            title={t.topBar.aiStudioTooltip}
+            aria-label={t.topBar.aiStudio}
+            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-studio)] transition"
           >
             <Wand2 className="h-4 w-4" aria-hidden="true" />
           </button>
-
-          <button
-            type="button"
-            onClick={onOpenExport}
-            title={t.toolbar.exportImport}
-            aria-label={t.toolbar.exportImport}
-            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-text-muted)] transition"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSync}
-            title={t.toolbar.cloudSync}
-            aria-label={t.toolbar.cloudSync}
-            className="toolbar-btn-hover flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--nv-accent)] transition"
-          >
-            <Cloud className="h-4 w-4" aria-hidden="true" />
-          </button>
+        </div>
         </div>
       </div>
     </aside>

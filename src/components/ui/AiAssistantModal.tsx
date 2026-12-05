@@ -1,34 +1,55 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowUpRight,
+  BookOpen,
+  Bot,
   Check,
+  CheckCircle2,
+  Copy,
+  Cpu,
+  Download,
+  Eye,
+  EyeOff,
+  FileUp,
   GitFork,
+  GitMerge,
   Link2,
   MessageCircleQuestion,
+  Network,
+  PlugZap,
   PlusSquare,
-  Send,
-  Settings2,
+  RefreshCw,
   Sparkles,
-  Wand2,
+  XCircle,
 } from 'lucide-react';
+import { loadActiveGraph } from '../../db/localDb';
 import { useGraphStore } from '../../store/useGraphStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import {
-  askGraphQuestion,
-  discoverHiddenRelations,
-  expandNodeIdeas,
-  generateGraphFromText,
-  loadAiConfig,
-  saveAiConfig,
-  type AiConfig,
+  AI_PROVIDER_PRESETS,
+  buildAntigravityPromptBridge,
+  buildNotebookLmSourcePack,
+  fetchProviderModels,
+  getPresetForProvider,
+  loadAiConnectorsState,
+  parseExternalBridgeOutput,
+  setActiveAiProvider,
+  testProviderConnection,
+  updateProviderConfig,
+  type AiConnectorsState,
   type AiProviderMode,
-  type ExpandedIdeaItem,
-  type GraphAnswerResult,
-  type SuggestedRelation,
+  type DiscoveredModelInfo,
 } from '../../utils/aiService';
-import { BasicMarkdown } from '../../utils/markdown';
+import {
+  downloadGraphFreeMind,
+  downloadGraphOpml,
+  parseNotebookLmToGraph,
+} from '../../utils/mindmapConnectors';
+import { AiStudioPanel, type AiStudioTab } from './AiStudioPanel';
 import { NativeModal } from './NativeModal';
 
-export type AiModalTab = 'generate' | 'expand' | 'links' | 'ask';
+export type AiModalTab = 'connectors' | 'generate' | 'expand' | 'links' | 'ask';
+type ConnectorPanelId = Exclude<AiProviderMode, 'openai'> | 'mindmap';
 
 interface AiAssistantModalProps {
   open: boolean;
@@ -48,186 +69,227 @@ export function AiAssistantModal({
 
   const nodes = useGraphStore((s) => s.nodes);
   const edges = useGraphStore((s) => s.edges);
-  const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
+  const groups = useGraphStore((s) => s.groups);
+  const boards = useGraphStore((s) => s.boards);
   const activeBoardId = useGraphStore((s) => s.activeBoardId);
-  const viewMode = useGraphStore((s) => s.viewMode);
 
   const importGraph = useGraphStore((s) => s.importGraph);
   const addNode = useGraphStore((s) => s.addNode);
-  const addEdge = useGraphStore((s) => s.addEdge);
-  const addEdgesBulk = useGraphStore((s) => s.addEdgesBulk);
-  const selectSingleNode = useGraphStore((s) => s.selectSingleNode);
-  const focusNodeIn3D = useGraphStore((s) => s.focusNodeIn3D);
+
+  const activeBoard = boards.find((b) => b.id === activeBoardId);
 
   const [tab, setTab] = useState<AiModalTab>(initialTab);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [aiConfig, setAiConfig] = useState<AiConfig>(() => loadAiConfig());
+  const [studioTriggerTick, setStudioTriggerTick] = useState(0);
+  const [connectorsState, setConnectorsState] = useState<AiConnectorsState>(() =>
+    loadAiConnectorsState(),
+  );
+  const [selectedConnector, setSelectedConnector] = useState<ConnectorPanelId>(() =>
+    loadAiConnectorsState().activeProvider,
+  );
+  const [showKey, setShowKey] = useState(false);
+  const [discoveredModels, setDiscoveredModels] = useState<
+    Partial<Record<Exclude<AiProviderMode, 'openai'>, DiscoveredModelInfo[]>>
+  >({});
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
+  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
 
-  // Tab 1: Text -> Graph
-  const [sourceText, setSourceText] = useState('');
-  const [insertTarget, setInsertTarget] = useState<'new-board' | 'merge'>('new-board');
-  const [generating, setGenerating] = useState(false);
+  // Antigravity & NotebookLM bridge state
+  const [agTask, setAgTask] = useState<'expand' | 'analyze' | 'restructure'>('expand');
+  const [agResponseText, setAgResponseText] = useState('');
+  const [nlmInputText, setNlmInputText] = useState('');
+  const [bridgeInsertMode, setBridgeInsertMode] = useState<'new-board' | 'merge'>('new-board');
 
-  // Tab 2: Expand Node
-  const [expandNodeId, setExpandNodeId] = useState<string>('');
-  const [expandStyle, setExpandStyle] = useState<'brainstorm' | 'questions' | 'critique'>('brainstorm');
-  const [ideas, setIdeas] = useState<ExpandedIdeaItem[]>([]);
-  const [selectedIdeas, setSelectedIdeas] = useState<Set<number>>(new Set());
-  const [expanding, setExpanding] = useState(false);
-
-  // Tab 3: Find Hidden Links
-  const [suggestions, setSuggestions] = useState<SuggestedRelation[]>([]);
-  const [selectedLinks, setSelectedLinks] = useState<Set<number>>(new Set());
-  const [scanningLinks, setScanningLinks] = useState(false);
-
-  // Tab 4: Ask Graph
-  const [question, setQuestion] = useState('');
-  const [answerRes, setAnswerRes] = useState<GraphAnswerResult | null>(null);
-  const [asking, setAsking] = useState(false);
+  // Mindmap Connector state
+  const [targetPortalBoardId, setTargetPortalBoardId] = useState<string>('');
+  const [externalMindmapText, setExternalMindmapText] = useState('');
+  const [connectedContextBoardIds, setConnectedContextBoardIds] = useState<string[]>([]);
 
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setTab(initialTab);
+    setStudioTriggerTick((v) => v + 1);
     setError(null);
-    const preferredNode = targetNodeId || selectedNodeIds[0] || nodes[0]?.id || '';
-    setExpandNodeId(preferredNode);
-  }, [open, initialTab, targetNodeId, selectedNodeIds, nodes]);
+    setConnectorsState(loadAiConnectorsState());
+    const otherBoard = boards.find((b) => b.id !== activeBoardId);
+    setTargetPortalBoardId(otherBoard?.id ?? '');
+  }, [open, initialTab, boards, activeBoardId]);
 
-  const handleSaveConfig = (patch: Partial<AiConfig>) => {
-    const next = { ...aiConfig, ...patch };
-    setAiConfig(next);
-    saveAiConfig(next);
+  const flashCopied = (key: string) => {
+    setCopiedMsg(key);
+    setTimeout(() => setCopiedMsg(null), 1800);
   };
 
-  const handleGenerate = async () => {
-    setError(null);
-    setGenerating(true);
+  const handleCopyText = async (key: string, text: string) => {
     try {
-      const graph = await generateGraphFromText(sourceText, {
-        locale,
-        boardId: activeBoardId,
-      });
-      await importGraph(
-        graph,
-        insertTarget,
-        insertTarget === 'new-board' ? graph.nodes[0]?.title : undefined,
-      );
-      setSourceText('');
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI generation failed');
-    } finally {
-      setGenerating(false);
+      await navigator.clipboard.writeText(text);
+      flashCopied(key);
+    } catch {
+      setError(isVi ? 'Không thể truy cập clipboard.' : 'Clipboard access failed.');
     }
   };
 
-  const handleExpand = async () => {
-    const target = nodes.find((n) => n.id === expandNodeId);
-    if (!target) {
-      setError(isVi ? 'Chưa chọn node để mở rộng.' : 'Select a node to expand.');
+  const handlePatchProvider = (
+    provider: Exclude<AiProviderMode, 'openai'>,
+    patch: Partial<AiConnectorsState['configs']['claude']>,
+  ) => {
+    const next = updateProviderConfig(provider, patch);
+    setConnectorsState(next);
+  };
+
+  const handleActivateProvider = (provider: Exclude<AiProviderMode, 'openai'>) => {
+    const next = setActiveAiProvider(provider);
+    setConnectorsState(next);
+  };
+
+  const handleDiscoverModels = async (provider: Exclude<AiProviderMode, 'openai'>) => {
+    setError(null);
+    setLoadingModels(true);
+    try {
+      const cfg = connectorsState.configs[provider];
+      const res = await fetchProviderModels(provider, cfg);
+      if (res.ok) {
+        setDiscoveredModels((prev) => ({ ...prev, [provider]: res.models }));
+        const next = updateProviderConfig(provider, {
+          customModels: res.models.map((m) => m.id),
+          lastTestedAt: Date.now(),
+          lastTestOk: true,
+          lastTestMessage: isVi
+            ? `Tìm thấy ${res.models.length} model`
+            : `Found ${res.models.length} models`,
+          model: cfg.model || res.models[0]?.id || getPresetForProvider(provider).defaultModel,
+        });
+        setConnectorsState(next);
+      } else {
+        setError(res.error || 'Failed to fetch models');
+      }
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  const handleTestConnection = async (provider: Exclude<AiProviderMode, 'openai'>) => {
+    setError(null);
+    setTestingConn(true);
+    try {
+      const cfg = connectorsState.configs[provider];
+      const res = await testProviderConnection(provider, cfg);
+      if (res.models) {
+        setDiscoveredModels((prev) => ({ ...prev, [provider]: res.models }));
+      }
+      const next = updateProviderConfig(provider, {
+        lastTestedAt: Date.now(),
+        lastTestOk: res.ok,
+        lastTestMessage: res.message,
+      });
+      setConnectorsState(next);
+    } finally {
+      setTestingConn(false);
+    }
+  };
+
+  const handleImportBridgePayload = async (raw: string, mode: 'new-board' | 'merge') => {
+    setError(null);
+    const parsed = parseExternalBridgeOutput(raw, activeBoardId);
+    if (!parsed.ok) {
+      setError(parsed.error);
       return;
     }
-    setError(null);
-    setExpanding(true);
-    try {
-      const res = await expandNodeIdeas(target, nodes, expandStyle, locale);
-      setIdeas(res);
-      setSelectedIdeas(new Set(res.map((_, i) => i)));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Expand failed');
-    } finally {
-      setExpanding(false);
-    }
-  };
-
-  const handleInsertSelectedIdeas = () => {
-    const parent = nodes.find((n) => n.id === expandNodeId);
-    if (!parent) return;
-    const chosen = ideas.filter((_, i) => selectedIdeas.has(i));
-    chosen.forEach((idea, idx) => {
-      const offsetY = (idx - (chosen.length - 1) / 2) * 110;
-      const created = addNode(
-        {
-          x: parent.position2D.x + 290,
-          y: parent.position2D.y + offsetY,
-        },
-        {
-          title: idea.title,
-          description: idea.description,
-          tags: idea.tags,
-          color: parent.color,
-          groupId: parent.groupId ?? null,
-        },
-      );
-      addEdge(parent.id, created.id, {
-        type: 'hierarchy',
-        direction: 'forward',
-        color: parent.color,
-      });
-    });
-    onClose();
-  };
-
-  const handleScanLinks = async () => {
-    setError(null);
-    setScanningLinks(true);
-    try {
-      const res = await discoverHiddenRelations(nodes, edges, locale);
-      setSuggestions(res);
-      setSelectedLinks(new Set(res.map((_, i) => i)));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Discovery failed');
-    } finally {
-      setScanningLinks(false);
-    }
-  };
-
-  const handleApplyLinks = () => {
-    const chosen = suggestions.filter((_, i) => selectedLinks.has(i));
-    addEdgesBulk(
-      chosen.map((s) => ({
-        sourceId: s.sourceId,
-        targetId: s.targetId,
-        label: s.label,
-        type: 'relation',
-        direction: 'forward',
-        color: '#A855F7',
-      })),
+    await importGraph(
+      parsed.payload,
+      mode,
+      mode === 'new-board' ? parsed.payload.nodes[0]?.title : undefined,
     );
     onClose();
   };
 
-  const handleAsk = async () => {
-    if (!question.trim()) return;
+  const handleImportNotebookLm = async () => {
     setError(null);
-    setAsking(true);
-    try {
-      const res = await askGraphQuestion(question, nodes, edges, locale);
-      setAnswerRes(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Query failed');
-    } finally {
-      setAsking(false);
+    const parsed = parseNotebookLmToGraph(nlmInputText, activeBoardId);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
     }
+    await importGraph(
+      parsed.payload,
+      bridgeInsertMode,
+      bridgeInsertMode === 'new-board' ? parsed.payload.nodes[0]?.title : undefined,
+    );
+    setNlmInputText('');
+    onClose();
   };
 
-  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const handleInsertPortalNode = () => {
+    const target = boards.find((b) => b.id === targetPortalBoardId);
+    if (!target) return;
+    addNode(
+      { x: 160 + (nodes.length % 4) * 180, y: 160 + Math.floor(nodes.length / 4) * 120 },
+      {
+        title: target.name,
+        description: isVi
+          ? `Cổng liên kết trực tiếp tới bảng **${target.name}**`
+          : `Direct Mindmap Portal to **${target.name}**`,
+        color: target.color,
+        icon: target.icon || '🧭',
+        tags: ['mindmap-link'],
+        linkedBoardId: target.id,
+      },
+    );
+    onClose();
+  };
+
+  const handleMergeBoardIntoCurrent = async () => {
+    const target = boards.find((b) => b.id === targetPortalBoardId);
+    if (!target) return;
+    const loaded = await loadActiveGraph(target.id);
+    await importGraph(loaded, 'merge');
+    onClose();
+  };
+
+  const handleExternalMindmapFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    setExternalMindmapText(text);
+    setError(null);
+  };
+
+  const activePreset = getPresetForProvider(connectorsState.activeProvider);
+  const activeCfg = connectorsState.configs[connectorsState.activeProvider];
+  const otherBoards = boards.filter((b) => b.id !== activeBoardId);
+
+  const selectedAiPreset =
+    selectedConnector !== 'mindmap' ? getPresetForProvider(selectedConnector) : null;
+  const selectedAiCfg =
+    selectedConnector !== 'mindmap' ? connectorsState.configs[selectedConnector] : null;
+  const selectedModelList =
+    selectedConnector !== 'mindmap'
+      ? Array.from(
+          new Set([
+            ...(discoveredModels[selectedConnector]?.map((m) => m.id) ?? []),
+            ...(selectedAiCfg?.customModels ?? []),
+            ...(selectedAiPreset?.suggestedModels ?? []),
+          ]),
+        )
+      : [];
 
   return (
     <NativeModal
       open={open}
       onClose={onClose}
-      title={isVi ? 'Trợ lý Tư duy AI (BYOK & Local)' : 'AI Thinking Assistant (BYOK & Local)'}
-      maxWidthClass="nv-modal-lg"
+      title={isVi ? 'Trung tâm AI & Kết nối Mindmap' : 'AI & Mindmap Connectors Hub'}
+      maxWidthClass="nv-modal-xl"
     >
       <div className="space-y-4">
-        {/* Top bar: tabs + engine toggle */}
+        {/* Top bar: tabs + active engine pill */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-1">
             {(
               [
+                { id: 'connectors', icon: PlugZap, label: isVi ? 'Kết nối (10)' : 'Connectors (10)' },
                 { id: 'generate', icon: Sparkles, label: isVi ? 'Văn bản → Sơ đồ' : 'Text → Graph' },
                 { id: 'expand', icon: GitFork, label: isVi ? 'Mở rộng Node' : 'Expand Node' },
                 { id: 'links', icon: Link2, label: isVi ? 'Tìm liên kết' : 'Find Links' },
@@ -237,7 +299,12 @@ export function AiAssistantModal({
               <button
                 key={id}
                 type="button"
-                onClick={() => setTab(id)}
+                onClick={() => {
+                  setTab(id);
+                  if (id !== 'connectors') {
+                    setStudioTriggerTick((v) => v + 1);
+                  }
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                   tab === id
                     ? 'bg-[var(--nv-surface)] text-[var(--nv-accent)] shadow-sm'
@@ -252,355 +319,690 @@ export function AiAssistantModal({
 
           <button
             type="button"
-            onClick={() => setSettingsOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+            onClick={() => {
+              setSelectedConnector(connectorsState.activeProvider);
+              setTab('connectors');
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--nv-text)] hover:border-[var(--nv-accent)]"
           >
-            <Settings2 className="h-3.5 w-3.5 text-purple-400" />
-            <span className="uppercase">{aiConfig.provider}</span>
+            <span
+              style={{ backgroundColor: activePreset.badgeColor }}
+              className="h-2 w-2 rounded-full"
+            />
+            <span className="font-semibold">{activePreset.name}</span>
+            <span className="hidden max-w-[130px] truncate font-mono text-[10px] text-[var(--nv-text-muted)] sm:inline">
+              {activeCfg.model}
+            </span>
           </button>
         </div>
 
-        {/* Collapsible AI Engine Settings */}
-        {settingsOpen && (
-          <div className="space-y-2.5 rounded-2xl border border-purple-500/30 bg-purple-500/5 p-3.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-[var(--nv-text)]">
-                {isVi ? 'Bộ máy AI:' : 'AI Engine:'}
-              </span>
-              {(
-                [
-                  { id: 'local', label: isVi ? 'Local (Miễn phí, Offline)' : 'Local (Free, Offline)' },
-                  { id: 'gemini', label: 'Google Gemini (BYOK)' },
-                  { id: 'openai', label: 'OpenAI / Ollama (BYOK)' },
-                ] as Array<{ id: AiProviderMode; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => handleSaveConfig({ provider: opt.id })}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
-                    aiConfig.provider === opt.id
-                      ? 'border-purple-500 bg-purple-500/20 text-purple-300'
-                      : 'border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-text-muted)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+        {/* TAB 0: 10 CONNECTORS HUB */}
+        {tab === 'connectors' && (
+          <div className="space-y-4">
+            {/* Connector cards grid */}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+              {AI_PROVIDER_PRESETS.map((preset) => {
+                const cfg = connectorsState.configs[preset.id];
+                const isSelected = selectedConnector === preset.id;
+                const isActive = connectorsState.activeProvider === preset.id;
+                const isConfigured =
+                  !preset.requiresApiKey || Boolean(cfg.apiKey.trim()) || Boolean(cfg.lastTestOk);
 
-            {aiConfig.provider !== 'local' && (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] text-[var(--nv-text-muted)]">
-                    API Key {aiConfig.provider === 'openai' ? '(Optional for Ollama)' : ''}
-                  </label>
-                  <input
-                    type="password"
-                    value={aiConfig.apiKey}
-                    onChange={(e) => handleSaveConfig({ apiKey: e.target.value })}
-                    placeholder="AIza... / sk-..."
-                    className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1.5 text-xs text-[var(--nv-text)]"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-[var(--nv-text-muted)]">Model</label>
-                  <input
-                    type="text"
-                    value={aiConfig.model}
-                    onChange={(e) => handleSaveConfig({ model: e.target.value })}
-                    placeholder={aiConfig.provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini'}
-                    className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1.5 text-xs text-[var(--nv-text)]"
-                  />
-                </div>
-                {aiConfig.provider === 'openai' && (
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-[11px] text-[var(--nv-text-muted)]">
-                      Base URL (Ollama: http://localhost:11434/v1)
-                    </label>
-                    <input
-                      type="url"
-                      value={aiConfig.baseUrl}
-                      onChange={(e) => handleSaveConfig({ baseUrl: e.target.value })}
-                      className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1.5 text-xs text-[var(--nv-text)]"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setSelectedConnector(preset.id)}
+                    className={`relative flex flex-col items-start gap-1 rounded-2xl border p-2.5 text-left transition ${
+                      isSelected
+                        ? 'border-[var(--nv-accent)] bg-sky-500/10 shadow-sm'
+                        : 'border-[var(--nv-border)] bg-[var(--nv-surface)] hover:border-[var(--nv-border-strong)] hover:bg-[var(--nv-hover)]'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1">
+                      <span
+                        style={{ backgroundColor: preset.badgeColor }}
+                        className="h-2.5 w-2.5 rounded-full"
+                      />
+                      {isActive ? (
+                        <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-500">
+                          Active
+                        </span>
+                      ) : cfg.lastTestOk ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                      ) : isConfigured && preset.requiresApiKey ? (
+                        <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+                      ) : null}
+                    </div>
+                    <span className="text-xs font-bold text-[var(--nv-text)]">{preset.name}</span>
+                    <span className="text-[10px] text-[var(--nv-text-muted)]">{preset.vendor}</span>
+                  </button>
+                );
+              })}
 
-        {/* TAB 1: Text -> Graph */}
-        {tab === 'generate' && (
-          <div className="space-y-3">
-            <p className="text-xs text-[var(--nv-text-muted)]">
-              {isVi
-                ? 'Dán ghi chú, dàn ý Markdown hoặc đoạn văn bản bất kỳ — AI sẽ bóc tách thành sơ đồ 2D & 3D.'
-                : 'Paste notes, Markdown outlines, or articles — AI structures them into a 2D & 3D graph.'}
-            </p>
-            <textarea
-              rows={6}
-              value={sourceText}
-              onChange={(e) => setSourceText(e.target.value)}
-              placeholder={
-                isVi
-                  ? 'Ví dụ: Dán tóm tắt bài học, biên bản cuộc họp, hoặc dàn ý # Chủ đề / - Ý nhỏ...'
-                  : 'Example: Paste lecture notes, meeting summary, or Markdown outline...'
-              }
-              className="nexus-scroll w-full rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-surface)] p-3 text-xs leading-relaxed text-[var(--nv-text)] focus:border-purple-500 focus:outline-none"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 text-xs text-[var(--nv-text)]">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
-                  <input
-                    type="radio"
-                    name="ai-insert"
-                    checked={insertTarget === 'new-board'}
-                    onChange={() => setInsertTarget('new-board')}
-                  />
-                  <PlusSquare className="h-3.5 w-3.5 text-[var(--nv-emerald)]" />
-                  {isVi ? 'Tạo bảng mới' : 'New board'}
-                </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name="ai-insert"
-                    checked={insertTarget === 'merge'}
-                    onChange={() => setInsertTarget('merge')}
-                  />
-                  {isVi ? 'Gộp vào bảng hiện tại' : 'Merge into current'}
-                </label>
-              </div>
-
+              {/* 10th Card: Mindmap Connector */}
               <button
                 type="button"
-                disabled={generating || !sourceText.trim()}
-                onClick={() => void handleGenerate()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-purple-500 to-sky-500 px-4 py-2 text-xs font-semibold text-white shadow-md transition hover:opacity-95 disabled:opacity-40"
+                onClick={() => setSelectedConnector('mindmap')}
+                className={`relative flex flex-col items-start gap-1 rounded-2xl border p-2.5 text-left transition ${
+                  selectedConnector === 'mindmap'
+                    ? 'border-emerald-500 bg-emerald-500/10 shadow-sm'
+                    : 'border-[var(--nv-border)] bg-[var(--nv-surface)] hover:border-[var(--nv-border-strong)] hover:bg-[var(--nv-hover)]'
+                }`}
               >
-                <Wand2 className="h-3.5 w-3.5" />
-                {generating
-                  ? isVi
-                    ? 'Đang phân tích...'
-                    : 'Generating...'
-                  : isVi
-                    ? 'Tạo Mindmap'
-                    : 'Generate Graph'}
+                <div className="flex w-full items-center justify-between gap-1">
+                  <Network className="h-3.5 w-3.5 text-emerald-500" />
+                  <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-500">
+                    {boards.length}
+                  </span>
+                </div>
+                <span className="text-xs font-bold text-[var(--nv-text)]">Mindmap</span>
+                <span className="text-[10px] text-[var(--nv-text-muted)]">
+                  Portal / OPML / .mm
+                </span>
               </button>
             </div>
-          </div>
-        )}
 
-        {/* TAB 2: Expand Node */}
-        {tab === 'expand' && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <select
-                value={expandNodeId}
-                onChange={(e) => setExpandNodeId(e.target.value)}
-                className="rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)]"
-              >
-                {nodes.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.icon ? `${n.icon} ` : ''}
-                    {n.title}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={expandStyle}
-                onChange={(e) =>
-                  setExpandStyle(e.target.value as 'brainstorm' | 'questions' | 'critique')
-                }
-                className="rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)]"
-              >
-                <option value="brainstorm">{isVi ? 'Mở rộng ý tưởng (Brainstorm)' : 'Brainstorm sub-topics'}</option>
-                <option value="questions">{isVi ? 'Đặt câu hỏi gợi mở (Why/How)' : 'Socratic questions'}</option>
-                <option value="critique">{isVi ? 'Phản biện & Rủi ro' : "Devil's advocate & risks"}</option>
-              </select>
-            </div>
-
-            <button
-              type="button"
-              disabled={expanding || !expandNodeId}
-              onClick={() => void handleExpand()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-purple-500 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-600 disabled:opacity-40"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              {expanding ? (isVi ? 'Đang gợi ý...' : 'Thinking...') : isVi ? 'Gợi ý nhánh con' : 'Suggest sub-nodes'}
-            </button>
-
-            {ideas.length > 0 && (
-              <div className="space-y-2 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-3">
-                {ideas.map((idea, idx) => {
-                  const checked = selectedIdeas.has(idx);
-                  return (
-                    <label
-                      key={idx}
-                      className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] p-2.5 text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => {
-                          const next = new Set(selectedIdeas);
-                          if (checked) next.delete(idx);
-                          else next.add(idx);
-                          setSelectedIdeas(next);
-                        }}
-                        className="mt-0.5 accent-purple-500"
+            {/* Detail Config Panel for selected AI / Bridge */}
+            {selectedConnector !== 'mindmap' && selectedAiPreset && selectedAiCfg && (
+              <div className="space-y-3 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)]/70 p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        style={{ backgroundColor: selectedAiPreset.badgeColor }}
+                        className="h-3 w-3 rounded-full"
                       />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-[var(--nv-text)]">{idea.title}</p>
-                        {idea.description && (
-                          <p className="mt-0.5 text-[11px] text-[var(--nv-text-muted)]">
-                            {idea.description}
-                          </p>
+                      <h3 className="text-sm font-bold text-[var(--nv-text)]">
+                        {selectedAiPreset.name} ({selectedAiPreset.vendor})
+                      </h3>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[var(--nv-text-muted)]">
+                      {isVi ? selectedAiPreset.docsHintVi : selectedAiPreset.docsHintEn}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedConnector !== 'local' && (
+                      <button
+                        type="button"
+                        disabled={testingConn}
+                        onClick={() => void handleTestConnection(selectedConnector)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)] disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${testingConn ? 'animate-spin' : ''}`} />
+                        {isVi ? 'Kiểm tra kết nối' : 'Test Connection'}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => handleActivateProvider(selectedConnector)}
+                      disabled={connectorsState.activeProvider === selectedConnector}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-600 disabled:opacity-50"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {connectorsState.activeProvider === selectedConnector
+                        ? isVi
+                          ? 'Đang dùng làm AI chính'
+                          : 'Active Provider'
+                        : isVi
+                          ? 'Dùng làm AI chính'
+                          : 'Set as Active AI'}
+                    </button>
+                  </div>
+                </div>
+
+                {selectedAiCfg.lastTestMessage && (
+                  <div
+                    className={`flex items-center gap-2 rounded-xl px-3 py-2 text-[11px] font-medium ${
+                      selectedAiCfg.lastTestOk
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : 'bg-rose-500/15 text-rose-500'
+                    }`}
+                  >
+                    {selectedAiCfg.lastTestOk ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <XCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{selectedAiCfg.lastTestMessage}</span>
+                  </div>
+                )}
+
+                {selectedConnector !== 'local' && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {selectedConnector !== 'notebooklm' && (
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-[var(--nv-text-muted)]">
+                          API Key {selectedAiPreset.requiresApiKey ? '' : '(Optional)'}
+                        </label>
+                        <div className="relative flex items-center">
+                          <input
+                            type={showKey ? 'text' : 'password'}
+                            value={selectedAiCfg.apiKey}
+                            onChange={(e) =>
+                              handlePatchProvider(selectedConnector, { apiKey: e.target.value })
+                            }
+                            placeholder={selectedAiPreset.keyPlaceholder || 'sk-...'}
+                            className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] py-1.5 pl-3 pr-9 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowKey((v) => !v)}
+                            aria-label="Toggle API Key visibility"
+                            className="absolute right-2 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+                          >
+                            {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-[11px] font-medium text-[var(--nv-text-muted)]">
+                          Base URL / Endpoint
+                        </label>
+                        {selectedConnector === 'kimi' && (
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handlePatchProvider('kimi', {
+                                  baseUrl: 'https://api.moonshot.ai/v1',
+                                })
+                              }
+                              className="rounded bg-[var(--nv-surface)] px-1.5 py-0.5 text-[10px] text-[var(--nv-accent)]"
+                            >
+                              .ai
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handlePatchProvider('kimi', {
+                                  baseUrl: 'https://api.moonshot.cn/v1',
+                                })
+                              }
+                              className="rounded bg-[var(--nv-surface)] px-1.5 py-0.5 text-[10px] text-[var(--nv-accent)]"
+                            >
+                              .cn
+                            </button>
+                          </div>
                         )}
                       </div>
-                    </label>
-                  );
-                })}
-                <button
-                  type="button"
-                  disabled={selectedIdeas.size === 0}
-                  onClick={handleInsertSelectedIdeas}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-40"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  {isVi ? `Thêm ${selectedIdeas.size} nhánh vào sơ đồ` : `Add ${selectedIdeas.size} child nodes`}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: Find Hidden Links */}
-        {tab === 'links' && (
-          <div className="space-y-3">
-            <p className="text-xs text-[var(--nv-text-muted)]">
-              {isVi
-                ? 'Quét toàn bộ node để phát hiện mối liên hệ ẩn (qua ngữ nghĩa, từ khóa hoặc #tags) chưa được nối dây.'
-                : 'Scan the graph to uncover latent connections between unconnected nodes.'}
-            </p>
-            <button
-              type="button"
-              disabled={scanningLinks || nodes.length < 2}
-              onClick={() => void handleScanLinks()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-40"
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              {scanningLinks ? (isVi ? 'Đang quét...' : 'Scanning...') : isVi ? 'Tìm mối liên hệ ẩn' : 'Discover Connections'}
-            </button>
-
-            {suggestions.length > 0 && (
-              <div className="space-y-2 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-3">
-                {suggestions.map((s, idx) => {
-                  const checked = selectedLinks.has(idx);
-                  const srcTitle = nodeById.get(s.sourceId)?.title ?? s.sourceId;
-                  const tgtTitle = nodeById.get(s.targetId)?.title ?? s.targetId;
-                  return (
-                    <label
-                      key={idx}
-                      className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] p-2.5 text-xs"
-                    >
                       <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => {
-                          const next = new Set(selectedLinks);
-                          if (checked) next.delete(idx);
-                          else next.add(idx);
-                          setSelectedLinks(next);
-                        }}
-                        className="mt-0.5 accent-sky-500"
+                        type="url"
+                        value={selectedAiCfg.baseUrl}
+                        onChange={(e) =>
+                          handlePatchProvider(selectedConnector, { baseUrl: e.target.value })
+                        }
+                        placeholder={selectedAiPreset.defaultBaseUrl}
+                        className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
                       />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-[var(--nv-text)]">
-                          {srcTitle} <span className="text-purple-400">──({s.label})→</span> {tgtTitle}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-[var(--nv-text-muted)]">{s.reason}</p>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-medium text-[var(--nv-text-muted)]">
+                          Model
+                        </label>
+                        {selectedConnector !== 'notebooklm' && (
+                          <button
+                            type="button"
+                            disabled={loadingModels}
+                            onClick={() => void handleDiscoverModels(selectedConnector)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--nv-accent)] hover:border-[var(--nv-accent)]"
+                          >
+                            <Cpu className="h-3 w-3" />
+                            {loadingModels
+                              ? isVi
+                                ? 'Đang quét...'
+                                : 'Scanning...'
+                              : selectedConnector === 'ollama'
+                                ? isVi
+                                  ? 'Quét model từ Ollama (/api/tags)'
+                                  : 'Scan Ollama Models (/api/tags)'
+                                : isVi
+                                  ? 'Tải danh sách models'
+                                  : 'Fetch Models'}
+                          </button>
+                        )}
                       </div>
-                    </label>
-                  );
-                })}
-                <button
-                  type="button"
-                  disabled={selectedLinks.size === 0}
-                  onClick={handleApplyLinks}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-40"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  {isVi ? `Nối ${selectedLinks.size} liên kết` : `Add ${selectedLinks.size} links`}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
 
-        {/* TAB 4: Ask Graph */}
-        {tab === 'ask' && (
-          <div className="space-y-3">
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleAsk();
-                }}
-                placeholder={
-                  isVi
-                    ? 'Hỏi bất kỳ điều gì về các node trong bản đồ...'
-                    : 'Ask anything about your knowledge graph...'
-                }
-                className="min-w-0 flex-1 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
-              />
-              <button
-                type="button"
-                disabled={asking || !question.trim()}
-                onClick={() => void handleAsk()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-40"
-              >
-                <Send className="h-3.5 w-3.5" />
-                {asking ? '...' : isVi ? 'Hỏi' : 'Ask'}
-              </button>
-            </div>
-
-            {answerRes && (
-              <div className="space-y-3 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-3.5">
-                <BasicMarkdown content={answerRes.answer} />
-                {answerRes.citedNodeIds.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--nv-border)] pt-2">
-                    <span className="text-[11px] font-medium text-[var(--nv-text-muted)]">
-                      {isVi ? 'Trích dẫn:' : 'Citations:'}
-                    </span>
-                    {answerRes.citedNodeIds.map((nid) => {
-                      const n = nodeById.get(nid);
-                      if (!n) return null;
-                      return (
-                        <button
-                          key={nid}
-                          type="button"
-                          onClick={() => {
-                            if (viewMode === '3d') focusNodeIn3D(nid);
-                            else selectSingleNode(nid, true);
-                            onClose();
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <input
+                          type="text"
+                          value={selectedAiCfg.model}
+                          onChange={(e) =>
+                            handlePatchProvider(selectedConnector, { model: e.target.value })
+                          }
+                          placeholder={selectedAiPreset.defaultModel}
+                          className="min-w-0 flex-1 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 font-mono text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
+                        />
+                        <select
+                          value={selectedModelList.includes(selectedAiCfg.model) ? selectedAiCfg.model : ''}
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              handlePatchProvider(selectedConnector, { model: e.target.value });
+                            }
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--nv-accent)] hover:border-[var(--nv-accent)]"
+                          className="rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1.5 text-xs text-[var(--nv-text)] sm:w-56"
                         >
-                          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: n.color }} />
-                          {n.title}
+                          <option value="">{isVi ? '-- Chọn nhanh model --' : '-- Quick pick --'}</option>
+                          {selectedModelList.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Ollama discovered chips with model sizes */}
+                      {selectedConnector === 'ollama' && (
+                        <div className="mt-2 space-y-2">
+                          {discoveredModels.ollama && discoveredModels.ollama.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {discoveredModels.ollama.map((m) => (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => handlePatchProvider('ollama', { model: m.id })}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[11px] transition ${
+                                    selectedAiCfg.model === m.id
+                                      ? 'border-amber-500 bg-amber-500/20 text-amber-400'
+                                      : 'border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-text)] hover:border-amber-500/50'
+                                  }`}
+                                >
+                                  <span>{m.id}</span>
+                                  {m.detail && (
+                                    <span className="text-[10px] text-[var(--nv-text-muted)]">
+                                      ({m.detail})
+                                    </span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <p className="rounded-xl border border-amber-500/25 bg-amber-500/8 px-2.5 py-1.5 font-mono text-[10px] text-amber-500">
+                            {isVi
+                              ? 'Mẹo kết nối Ollama trên trình duyệt: chạy `OLLAMA_ORIGINS=* ollama serve` rồi bấm "Quét model từ Ollama".'
+                              : 'Browser CORS tip: start Ollama with `OLLAMA_ORIGINS=* ollama serve` then click Scan.'}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Antigravity Two-Way Prompt Bridge */}
+                {selectedConnector === 'antigravity' && (
+                  <div className="space-y-2.5 rounded-xl border border-purple-500/30 bg-purple-500/5 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-semibold text-purple-400">
+                        <Bot className="h-3.5 w-3.5" />
+                        {isVi
+                          ? 'Cầu nối Antigravity (Context Bridge không cần API server)'
+                          : 'Antigravity Two-Way Prompt Bridge'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={agTask}
+                          onChange={(e) =>
+                            setAgTask(e.target.value as 'expand' | 'analyze' | 'restructure')
+                          }
+                          className="rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2 py-1 text-[11px] text-[var(--nv-text)]"
+                        >
+                          <option value="expand">{isVi ? 'Mở rộng nhánh' : 'Expand Graph'}</option>
+                          <option value="analyze">{isVi ? 'Phân tích lỗ hổng' : 'Analyze Blind Spots'}</option>
+                          <option value="restructure">{isVi ? 'Tái cấu trúc' : 'Restructure'}</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyText(
+                              'ag-prompt',
+                              buildAntigravityPromptBridge(
+                                activeBoard?.name ?? 'NodeVerse',
+                                nodes,
+                                edges,
+                                agTask,
+                                locale,
+                              ),
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-purple-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-purple-600"
+                        >
+                          {copiedMsg === 'ag-prompt' ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          {isVi ? 'Chép Prompt cho Antigravity' : 'Copy Antigravity Prompt'}
                         </button>
-                      );
-                    })}
+                      </div>
+                    </div>
+
+                    <textarea
+                      rows={3}
+                      value={agResponseText}
+                      onChange={(e) => setAgResponseText(e.target.value)}
+                      placeholder={
+                        isVi
+                          ? 'Dán JSON hoặc Markdown do Antigravity trả về vào đây để biến thành node trên Mindmap...'
+                          : 'Paste JSON or Markdown returned by Antigravity here to import...'
+                      }
+                      className="nexus-scroll w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] p-2 font-mono text-[11px] text-[var(--nv-text)]"
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-3 text-[11px]">
+                        <label className="inline-flex cursor-pointer items-center gap-1">
+                          <input
+                            type="radio"
+                            checked={bridgeInsertMode === 'merge'}
+                            onChange={() => setBridgeInsertMode('merge')}
+                          />
+                          {isVi ? 'Gộp vào bảng hiện tại' : 'Merge to current'}
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-1">
+                          <input
+                            type="radio"
+                            checked={bridgeInsertMode === 'new-board'}
+                            onChange={() => setBridgeInsertMode('new-board')}
+                          />
+                          {isVi ? 'Tạo bảng mới' : 'New board'}
+                        </label>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!agResponseText.trim()}
+                        onClick={() => void handleImportBridgePayload(agResponseText, bridgeInsertMode)}
+                        className="rounded-xl bg-emerald-500 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-600 disabled:opacity-40"
+                      >
+                        {isVi ? 'Nhập kết quả Antigravity' : 'Import Antigravity Output'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* NotebookLM Source Pack & Study Guide Bridge */}
+                {selectedConnector === 'notebooklm' && (
+                  <div className="space-y-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-semibold text-[var(--nv-emerald)]">
+                        <BookOpen className="h-3.5 w-3.5" />
+                        {isVi
+                          ? 'Cầu nối Google NotebookLM (Source Pack ↔ Study Guide)'
+                          : 'Google NotebookLM Bridge'}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyText(
+                              'nlm-pack',
+                              buildNotebookLmSourcePack(
+                                activeBoard?.name ?? 'NodeVerse',
+                                nodes,
+                                edges,
+                                groups,
+                                locale,
+                              ),
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-600"
+                        >
+                          {copiedMsg === 'nlm-pack' ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          {isVi ? 'Chép Source Pack' : 'Copy Source Pack'}
+                        </button>
+                        <a
+                          href="https://notebooklm.google.com/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--nv-text)] hover:border-emerald-500"
+                        >
+                          NotebookLM
+                          <ArrowUpRight className="h-3 w-3" />
+                        </a>
+                      </div>
+                    </div>
+
+                    <textarea
+                      rows={4}
+                      value={nlmInputText}
+                      onChange={(e) => setNlmInputText(e.target.value)}
+                      placeholder={
+                        isVi
+                          ? 'Dán Study Guide, Briefing Doc, FAQ hoặc Mind Map Outline từ NotebookLM vào đây...'
+                          : 'Paste NotebookLM Study Guide, Briefing Doc, FAQ, or Outline here...'
+                      }
+                      className="nexus-scroll w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] p-2 text-[11px] text-[var(--nv-text)]"
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-3 text-[11px]">
+                        <label className="inline-flex cursor-pointer items-center gap-1">
+                          <input
+                            type="radio"
+                            checked={bridgeInsertMode === 'new-board'}
+                            onChange={() => setBridgeInsertMode('new-board')}
+                          />
+                          {isVi ? 'Tạo bảng mới' : 'New board'}
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-1">
+                          <input
+                            type="radio"
+                            checked={bridgeInsertMode === 'merge'}
+                            onChange={() => setBridgeInsertMode('merge')}
+                          />
+                          {isVi ? 'Gộp vào bảng hiện tại' : 'Merge to current'}
+                        </label>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!nlmInputText.trim()}
+                        onClick={() => void handleImportNotebookLm()}
+                        className="rounded-xl bg-sky-500 px-3 py-1 text-[11px] font-semibold text-white hover:bg-sky-600 disabled:opacity-40"
+                      >
+                        {isVi ? 'Tạo Mindmap từ NotebookLM' : 'Convert NotebookLM to Mindmap'}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
             )}
+
+            {/* Detail Panel for 10th Connector: MINDMAP CONNECTOR */}
+            {selectedConnector === 'mindmap' && (
+              <div className="space-y-4 rounded-2xl border border-emerald-500/30 bg-[var(--nv-muted)]/70 p-4 text-xs">
+                {/* 1. Cross-board Portal & Context Linking */}
+                <div className="space-y-2.5">
+                  <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--nv-text)]">
+                    <Network className="h-4 w-4 text-emerald-500" />
+                    {isVi
+                      ? 'Kết nối Mindmap nội bộ (Portal Node & Hợp nhất ngữ cảnh)'
+                      : 'Internal Mindmap Connections (Portals & Context)'}
+                  </h3>
+
+                  {otherBoards.length === 0 ? (
+                    <p className="text-[11px] text-[var(--nv-text-muted)]">
+                      {isVi
+                        ? 'Bạn đang có 1 bảng. Tạo thêm bảng trong Workspace Switcher để liên kết chéo nhiều Mindmap.'
+                        : 'Create another board in Workspace Switcher to link multiple Mindmaps together.'}
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={targetPortalBoardId}
+                          onChange={(e) => setTargetPortalBoardId(e.target.value)}
+                          className="min-w-[180px] flex-1 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs text-[var(--nv-text)]"
+                        >
+                          {otherBoards.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.icon ? `${b.icon} ` : ''}
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={handleInsertPortalNode}
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600"
+                        >
+                          <PlusSquare className="h-3.5 w-3.5" />
+                          {isVi ? 'Chèn Portal Node' : 'Insert Portal Node'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleMergeBoardIntoCurrent()}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)]"
+                        >
+                          <GitMerge className="h-3.5 w-3.5 text-sky-400" />
+                          {isVi ? 'Gộp bảng vào đây' : 'Merge into current'}
+                        </button>
+                      </div>
+
+                      <div>
+                        <span className="mb-1 block text-[11px] text-[var(--nv-text-muted)]">
+                          {isVi
+                            ? 'Gắn Mindmap làm nguồn tham chiếu thêm cho AI Hỏi/Tạo sơ đồ:'
+                            : 'Attach extra Mindmaps as AI reference context:'}
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {otherBoards.map((b) => {
+                            const checked = connectedContextBoardIds.includes(b.id);
+                            return (
+                              <button
+                                key={b.id}
+                                type="button"
+                                onClick={() =>
+                                  setConnectedContextBoardIds((prev) =>
+                                    checked ? prev.filter((id) => id !== b.id) : [...prev, b.id],
+                                  )
+                                }
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
+                                  checked
+                                    ? 'border-emerald-500 bg-emerald-500/15 font-semibold text-emerald-500'
+                                    : 'border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-text-muted)]'
+                                }`}
+                              >
+                                <span
+                                  style={{ backgroundColor: b.color }}
+                                  className="h-2 w-2 rounded-full"
+                                />
+                                {b.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. External Mindmap Tools (OPML / FreeMind .mm / Mermaid / Markdown) */}
+                <div className="space-y-2.5 border-t border-[var(--nv-border)] pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--nv-text)]">
+                      {isVi
+                        ? 'Kết nối ứng dụng Mindmap ngoài (XMind, MindNode, MindMeister, FreeMind, Mermaid)'
+                        : 'External Mindmap Formats (OPML, FreeMind .mm, Mermaid)'}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => downloadGraphOpml(nodes, edges, activeBoard?.name)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)]"
+                      >
+                        <Download className="h-3 w-3 text-sky-400" />
+                        OPML
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadGraphFreeMind(nodes, edges, activeBoard?.name)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)]"
+                      >
+                        <Download className="h-3 w-3 text-emerald-400" />
+                        FreeMind (.mm)
+                      </button>
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--nv-accent)] hover:border-[var(--nv-accent)]">
+                        <FileUp className="h-3 w-3" />
+                        {isVi ? 'Chọn tệp .opml / .mm / .mmd' : 'Upload .opml / .mm / .mmd'}
+                        <input
+                          type="file"
+                          accept=".opml,.mm,.mmd,.md,.json,.xml,.txt"
+                          onChange={handleExternalMindmapFile}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    value={externalMindmapText}
+                    onChange={(e) => setExternalMindmapText(e.target.value)}
+                    placeholder={
+                      isVi
+                        ? 'Dán nội dung OPML XML, FreeMind (.mm), Mermaid (mindmap/flowchart) hoặc Markdown để nhập...'
+                        : 'Paste OPML XML, FreeMind (.mm), Mermaid (mindmap/flowchart), or Markdown...'
+                    }
+                    className="nexus-scroll w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] p-2 font-mono text-[11px] text-[var(--nv-text)]"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-3 text-[11px]">
+                      <label className="inline-flex cursor-pointer items-center gap-1">
+                        <input
+                          type="radio"
+                          checked={bridgeInsertMode === 'new-board'}
+                          onChange={() => setBridgeInsertMode('new-board')}
+                        />
+                        {isVi ? 'Tạo bảng mới' : 'New board'}
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-1">
+                        <input
+                          type="radio"
+                          checked={bridgeInsertMode === 'merge'}
+                          onChange={() => setBridgeInsertMode('merge')}
+                        />
+                        {isVi ? 'Gộp vào bảng hiện tại' : 'Merge to current'}
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!externalMindmapText.trim()}
+                      onClick={() =>
+                        void handleImportBridgePayload(externalMindmapText, bridgeInsertMode)
+                      }
+                      className="rounded-xl bg-emerald-500 px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-600 disabled:opacity-40"
+                    >
+                      {isVi ? 'Nhập Mindmap' : 'Import Mindmap'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
+        )}
+
+        {/* TAB 1..4: Delegated to shared AiStudioPanel */}
+        {tab !== 'connectors' && (
+          <AiStudioPanel
+            initialTab={tab as AiStudioTab}
+            targetNodeId={targetNodeId}
+            triggerTick={studioTriggerTick}
+            connectedContextBoardIds={connectedContextBoardIds}
+            onChangeConnectedContextBoardIds={setConnectedContextBoardIds}
+            onAfterMutate={onClose}
+            onCitationJump={onClose}
+          />
         )}
 
         {error && (

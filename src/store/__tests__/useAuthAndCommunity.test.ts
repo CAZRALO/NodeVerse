@@ -1,11 +1,17 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  DEFAULT_ADMIN_EMAIL,
+  DEFAULT_ADMIN_HANDLE,
+  DEFAULT_ADMIN_ID,
+  DEFAULT_ADMIN_PASSWORD,
+} from '../../db/authService';
 import { localDb } from '../../db/localDb';
 import { useAuthStore } from '../useAuthStore';
 import { useCommunityStore } from '../useCommunityStore';
 import { useGraphStore } from '../useGraphStore';
 
-describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () => {
+describe('useAuthStore & useCommunityStore (Roles, Admin Seed, Forum, Sharing)', () => {
   beforeEach(async () => {
     await localDb.transaction(
       'rw',
@@ -36,6 +42,7 @@ describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () =
 
     useAuthStore.setState({
       user: null,
+      role: 'guest',
       initialized: true,
       loading: false,
       error: null,
@@ -75,7 +82,25 @@ describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () =
     });
   });
 
-  it('registers, logs out, logs in by email or @handle, updates profile, and never leaks password hash', async () => {
+  it('classifies guest/user/admin roles, provisions default admin account, and enforces role management', async () => {
+    // Initially unauthenticated => guest
+    await useAuthStore.getState().initAuth();
+    expect(useAuthStore.getState().user).toBeNull();
+    expect(useAuthStore.getState().role).toBe('guest');
+
+    // Default Admin account is provisioned and sign-in works
+    const admin = await useAuthStore
+      .getState()
+      .login(`@${DEFAULT_ADMIN_HANDLE}`, DEFAULT_ADMIN_PASSWORD);
+    expect(admin.id).toBe(DEFAULT_ADMIN_ID);
+    expect(admin.email).toBe(DEFAULT_ADMIN_EMAIL);
+    expect(admin.role).toBe('admin');
+    expect(useAuthStore.getState().role).toBe('admin');
+
+    await useAuthStore.getState().logout();
+    expect(useAuthStore.getState().role).toBe('guest');
+
+    // Newly registered accounts always start as 'user'
     const auth = useAuthStore.getState();
     const res = await auth.register({
       email: 'alice@nodeverse.app',
@@ -88,9 +113,11 @@ describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () =
     expect(res.confirmationRequired).toBe(false);
     expect(res.account).not.toBeNull();
     expect(res.account?.handle).toBe('alice_nv');
+    expect(res.account?.role).toBe('user');
+    expect(useAuthStore.getState().role).toBe('user');
     expect('passwordHash' in (res.account as unknown as Record<string, unknown>)).toBe(false);
 
-    // Duplicate email rejected
+    // Duplicate email or reserved @admin handle rejected
     await expect(
       auth.register({
         email: 'alice@nodeverse.app',
@@ -100,8 +127,23 @@ describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () =
       }),
     ).rejects.toThrow('EMAIL_EXISTS');
 
+    await expect(
+      auth.register({
+        email: 'fakeadmin@nodeverse.app',
+        password: 'password123',
+        displayName: 'Fake Admin',
+        handle: 'admin',
+      }),
+    ).rejects.toThrow('HANDLE_EXISTS');
+
+    // Non-admin user cannot change roles
+    await expect(
+      useAuthStore.getState().setUserRole(res.account!.id, 'admin'),
+    ).rejects.toThrow('UNAUTHORIZED_ROLE_CHANGE');
+
     await useAuthStore.getState().logout();
     expect(useAuthStore.getState().user).toBeNull();
+    expect(useAuthStore.getState().role).toBe('guest');
 
     // Wrong password rejected
     await expect(
@@ -111,6 +153,7 @@ describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () =
     // Sign in by @handle works
     const loggedIn = await useAuthStore.getState().login('@alice_nv', 'password123');
     expect(loggedIn.email).toBe('alice@nodeverse.app');
+    expect(loggedIn.role).toBe('user');
 
     const updated = await useAuthStore.getState().updateProfile({
       displayName: 'Alice Pro',
@@ -118,9 +161,54 @@ describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () =
     });
     expect(updated.displayName).toBe('Alice Pro');
     expect(updated.bio).toBe('System Design & AI');
+
+    // Admin can promote/demote other users, but cannot demote primary admin
+    await useAuthStore.getState().login(DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_PASSWORD);
+    const promoted = await useAuthStore.getState().setUserRole(res.account!.id, 'admin');
+    expect(promoted.role).toBe('admin');
+
+    const demoted = await useAuthStore.getState().setUserRole(res.account!.id, 'user');
+    expect(demoted.role).toBe('user');
+
+    await expect(
+      useAuthStore.getState().setUserRole(DEFAULT_ADMIN_ID, 'user'),
+    ).rejects.toThrow('CANNOT_DEMOTE_PRIMARY_ADMIN');
   });
 
-  it('seeds forum posts, publishes current graph, likes, comments, and enforces author-only delete', async () => {
+  it('purges legacy fake forum posts/comments, seeds 4 Admin mindmaps, and enforces moderation rules', async () => {
+    // Insert legacy fake post & fake comment to simulate pre-existing IndexedDB state
+    await localDb.meta.put({ key: 'forum_seeded_v1', value: 'true' });
+    await localDb.forumPosts.put({
+      id: 'post-seed-ai-2026',
+      authorId: 'seed-minhanh',
+      authorName: 'Minh Anh Nguyen',
+      authorHandle: 'minhanh_ai',
+      authorAvatarColor: '#38BDF8',
+      title: 'Fake Legacy Post',
+      summary: 'Should be removed',
+      category: 'tech',
+      tags: ['legacy'],
+      snapshot: { nodes: [], edges: [], groups: [] },
+      nodeCount: 0,
+      edgeCount: 0,
+      groupCount: 0,
+      likes: ['seed-quocbao'],
+      cloneCount: 99,
+      commentCount: 1,
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+    await localDb.forumComments.put({
+      id: 'cmt-seed-1',
+      postId: 'post-seed-ai-2026',
+      authorId: 'seed-quocbao',
+      authorName: 'Quốc Bảo Trần',
+      authorHandle: 'quocbao_pm',
+      authorAvatarColor: '#22C55E',
+      content: 'Fake comment',
+      createdAt: 1001,
+    });
+
     const alice = (
       await useAuthStore.getState().register({
         email: 'alice@nodeverse.app',
@@ -133,7 +221,25 @@ describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () =
     useGraphStore.getState().addNode({ x: 50, y: 50 }, { title: 'Graph Architecture' });
 
     await useCommunityStore.getState().initCommunity(alice);
-    expect(useCommunityStore.getState().posts.length).toBeGreaterThanOrEqual(3);
+
+    const postsAfterInit = useCommunityStore.getState().posts;
+    // Legacy fake post & comment must be purged
+    expect(postsAfterInit.some((p) => p.id === 'post-seed-ai-2026')).toBe(false);
+    expect(postsAfterInit.some((p) => p.authorId.startsWith('seed-'))).toBe(false);
+    expect(await localDb.forumComments.count()).toBe(0);
+
+    // 4 official Admin mindmaps seeded with zero fake metrics
+    expect(postsAfterInit).toHaveLength(4);
+    for (const p of postsAfterInit) {
+      expect(p.authorId).toBe(DEFAULT_ADMIN_ID);
+      expect(p.authorHandle).toBe(DEFAULT_ADMIN_HANDLE);
+      expect(p.authorRole).toBe('admin');
+      expect(p.likes).toEqual([]);
+      expect(p.cloneCount).toBe(0);
+      expect(p.commentCount).toBe(0);
+      expect(p.nodeCount).toBeGreaterThanOrEqual(7);
+      expect(p.edgeCount).toBeGreaterThanOrEqual(8);
+    }
 
     const published = await useCommunityStore.getState().publishCurrentGraph(
       {
@@ -145,6 +251,7 @@ describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () =
       alice,
     );
     expect(published.nodeCount).toBe(1);
+    expect(published.authorRole).toBe('user');
 
     await useCommunityStore.getState().toggleLike(published.id, alice);
     expect(
@@ -156,7 +263,7 @@ describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () =
     expect(comments).toHaveLength(1);
     expect(comments[0].content).toBe('Very helpful!');
 
-    // Another user cannot delete Alice's post
+    // Another regular user cannot delete Alice's post or comment
     const bob = (
       await useAuthStore.getState().register({
         email: 'bob@nodeverse.app',
@@ -168,9 +275,21 @@ describe('useAuthStore & useCommunityStore (Auth, Forum, Mindmap Sharing)', () =
     await expect(
       useCommunityStore.getState().deletePost(published.id, bob),
     ).rejects.toThrow('UNAUTHORIZED_DELETE');
+    await expect(
+      useCommunityStore.getState().deleteComment(comments[0].id, published.id, bob),
+    ).rejects.toThrow('UNAUTHORIZED_DELETE');
 
-    // Alice deletes her own post cleanly
-    await useCommunityStore.getState().deletePost(published.id, alice);
+    // Admin can moderate and delete any user's comment & post
+    const admin = await useAuthStore
+      .getState()
+      .login(DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_PASSWORD);
+    await useCommunityStore.getState().deleteComment(comments[0].id, published.id, admin);
+    expect(useCommunityStore.getState().commentsByPost[published.id]).toHaveLength(0);
+    expect(
+      useCommunityStore.getState().posts.find((p) => p.id === published.id)?.commentCount,
+    ).toBe(0);
+
+    await useCommunityStore.getState().deletePost(published.id, admin);
     expect(
       useCommunityStore.getState().posts.some((p) => p.id === published.id),
     ).toBe(false);

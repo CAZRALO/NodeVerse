@@ -79,6 +79,13 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
   const addSiblingNode = useGraphStore((s) => s.addSiblingNode);
   const deleteNodes = useGraphStore((s) => s.deleteNodes);
   const toggleSubtreeCollapse = useGraphStore((s) => s.toggleSubtreeCollapse);
+  const boards = useGraphStore((s) => s.boards);
+  const switchBoard = useGraphStore((s) => s.switchBoard);
+
+  const linkedBoard = useMemo(
+    () => (node.linkedBoardId ? boards.find((b) => b.id === node.linkedBoardId) : undefined),
+    [boards, node.linkedBoardId],
+  );
 
   const [draftTitle, setDraftTitle] = useState(node.title);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -109,9 +116,11 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
   const visibleTags = node.tags.slice(0, 3);
   const extraTags = node.tags.length - visibleTags.length;
 
-  const widthClass = isRoot ? 'w-[252px]' : depth <= 1 ? 'w-[228px]' : 'w-[216px]';
-  const paddingClass = isRoot ? 'px-4 py-3.5' : depth <= 1 ? 'px-3.5 py-3' : 'px-3 py-2.5';
-  const borderWidth = isRoot ? 2 : 1;
+  const widthClass = isRoot ? 'w-[248px]' : depth <= 1 ? 'w-[224px]' : 'w-[208px]';
+  const paddingClass = isRoot ? 'px-4 py-3' : depth <= 1 ? 'px-3.5 py-2.5' : 'px-3 py-2';
+  const radiusClass = isRoot ? 'rounded-[20px]' : depth <= 1 ? 'rounded-2xl' : 'rounded-xl';
+  const borderWidth = isRoot ? 2 : depth <= 1 ? 1.5 : 1;
+  const isLeafTier = !isRoot && depth >= 2;
 
   const nodeStatus = node.status ?? 'none';
 
@@ -125,7 +134,7 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
         <div
           role="toolbar"
           aria-label={t.canvas2d.nodeToolbarAria}
-          className="nodrag nopan flex items-center gap-1 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-2 py-1 shadow-xl backdrop-blur-xl"
+          className="nv-pill-dock nv-pop-in nodrag nopan flex items-center gap-1 rounded-full px-2.5 py-1"
         >
           <button
             type="button"
@@ -214,7 +223,7 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
             }}
             title="AI Expand"
             aria-label="AI Expand"
-            className="flex h-7 w-7 items-center justify-center rounded-xl text-purple-400 transition hover:bg-purple-500/15"
+            className="flex h-7 w-7 items-center justify-center rounded-xl text-[var(--nv-studio)] transition hover:bg-purple-500/12"
           >
             <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -253,34 +262,46 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
         }}
         style={{
           borderWidth,
-          borderColor: selected ? node.color : isSearchMatch ? 'var(--nv-emerald)' : `${node.color}66`,
-          background: isRoot
-            ? `linear-gradient(145deg, ${node.color}1c 0%, var(--nv-surface) 64%)`
-            : 'var(--nv-surface)',
-          boxShadow: selected
-            ? `0 0 0 2px ${node.color}44, 0 12px 28px ${node.color}26, var(--nv-shadow-md)`
+          borderColor: selected
+            ? node.color
             : isSearchMatch
-              ? '0 0 0 2px rgba(16, 185, 129, 0.45), var(--nv-shadow-md)'
+              ? 'var(--nv-emerald)'
+              : isLeafTier
+                ? 'var(--nv-border)'
+                : `${node.color}5c`,
+          background: isRoot
+            ? `linear-gradient(145deg var(--in-oklab), ${node.color}1c 0%, var(--nv-surface) 68%)`
+            : depth <= 1
+              ? `linear-gradient(150deg var(--in-oklab), ${node.color}0e 0%, var(--nv-surface) 78%)`
+              : 'var(--nv-surface)',
+          boxShadow: selected
+            ? `var(--nv-inner-highlight), 0 0 0 2px ${node.color}3d, 0 12px 26px ${node.color}1f, var(--nv-shadow-md)`
+            : isSearchMatch
+              ? 'var(--nv-inner-highlight), 0 0 0 2px rgba(12, 138, 91, 0.42), var(--nv-shadow-md)'
               : isRoot
-                ? `0 6px 22px ${node.color}1f, var(--nv-shadow-md)`
-                : 'var(--nv-shadow-sm)',
+                ? `var(--nv-inner-highlight), 0 8px 22px ${node.color}18, var(--nv-shadow-md)`
+                : isLeafTier
+                  ? 'var(--nv-shadow-sm)'
+                  : 'var(--nv-inner-highlight), var(--nv-shadow-sm)',
         }}
-        className={`group/node relative ${widthClass} rounded-2xl border ${paddingClass} transition-[opacity,box-shadow,border-color,transform] duration-150 hover:-translate-y-0.5 ${
+        className={`group/node relative ${widthClass} ${radiusClass} border ${paddingClass} transition-[opacity,box-shadow,border-color,transform] duration-150 hover:-translate-y-0.5 ${
           isDimmed ? 'opacity-25' : 'opacity-100'
         }`}
       >
-        {/* Top bar for Root node, left accent stripe for branches */}
+        {/* Top bar for Root node, tapered branch stripe for sub-levels */}
         {isRoot ? (
           <div
             aria-hidden="true"
             style={{ backgroundColor: node.color }}
-            className="absolute inset-x-4 top-0 h-[3px] rounded-b-full"
+            className="absolute inset-x-5 top-0 h-[3px] rounded-b-full"
           />
         ) : (
           <div
             aria-hidden="true"
             style={{ backgroundColor: node.color }}
-            className={`absolute inset-y-2.5 left-0 rounded-r-full ${depth <= 1 ? 'w-1.5' : 'w-1'}`}
+            className={`absolute inset-y-2.5 left-0 rounded-r-full ${
+              depth <= 1 ? 'w-1.5 opacity-95' : 'w-[3px] opacity-80'
+            }`}
           />
         )}
 
@@ -392,6 +413,23 @@ function MindNodeComponent({ id, data, selected }: NodeProps<MindFlowNode>): Rea
             <p className={`mt-1 line-clamp-1 text-[11px] leading-relaxed text-[var(--nv-text-muted)] ${isStudyMasked ? 'select-none blur-sm' : ''}`}>
               {excerpt}
             </p>
+          )}
+
+          {linkedBoard && !isEditing && (
+            <div className="mt-1.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void switchBoard(linkedBoard.id);
+                }}
+                title={`Mở Mindmap: ${linkedBoard.name}`}
+                className="nodrag inline-flex max-w-full items-center gap-1 rounded-md border border-indigo-500/35 bg-indigo-500/12 px-2 py-0.5 text-[10px] font-semibold text-indigo-400 transition hover:bg-indigo-500/20"
+              >
+                <span aria-hidden="true">↗</span>
+                <span className="truncate">{linkedBoard.name}</span>
+              </button>
+            </div>
           )}
 
           {(visibleTags.length > 0 || childCount > 0 || connectionCount > 0) && !isEditing && (

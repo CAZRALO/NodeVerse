@@ -374,7 +374,23 @@ export function computeCrossBoardBridges(
     bridges.push({ sourceNodeId: a.id, targetNodeId: b.id, reason });
   };
 
-  // 1. [[Wikilink]] matches across boards
+  // 1. Explicit linkedBoardId portal links across boards
+  const firstNodeByBoard = new Map<string, NodeData>();
+  for (const n of nodes) {
+    const bid = n.boardId ?? 'board-default';
+    if (!firstNodeByBoard.has(bid)) {
+      firstNodeByBoard.set(bid, n);
+    }
+  }
+  for (const src of nodes) {
+    if (!src.linkedBoardId) continue;
+    const targetNode = firstNodeByBoard.get(src.linkedBoardId);
+    if (targetNode) {
+      pushBridge(src, targetNode, '→ Mindmap');
+    }
+  }
+
+  // 2. [[Wikilink]] matches across boards
   const titleIndex = new Map<string, NodeData[]>();
   for (const n of nodes) {
     const norm = n.title.trim().toLowerCase();
@@ -422,4 +438,179 @@ export function computeCrossBoardBridges(
   }
 
   return bridges;
+}
+
+export interface NodeEdgeConnection {
+  edge: EdgeData;
+  node: NodeData;
+}
+
+export interface NodeConnectionsSummary {
+  incoming: NodeEdgeConnection[];
+  outgoing: NodeEdgeConnection[];
+  wikilinkBacklinks: NodeData[];
+  wikilinkTargets: Array<{ title: string; node?: NodeData }>;
+}
+
+/**
+ * Extracts unique [[Wikilink]] target titles from Markdown text while preserving original casing.
+ */
+export function extractWikilinkTitles(markdown: string | undefined): string[] {
+  if (!markdown || !markdown.includes('[[')) return [];
+  const seen = new Set<string>();
+  const titles: string[] = [];
+  const re = /\[\[([^\[\]\n]+)\]\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(markdown)) !== null) {
+    const raw = match[1].split('|')[0].trim();
+    if (!raw) continue;
+    const key = raw.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    titles.push(raw);
+  }
+  return titles;
+}
+
+/**
+ * Computes Obsidian-style incoming/outgoing edges, [[wikilink]] targets, and backlinks for a node.
+ */
+export function computeNodeConnections(
+  nodeId: string,
+  nodes: NodeData[],
+  edges: EdgeData[],
+): NodeConnectionsSummary {
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const targetNode = nodeMap.get(nodeId);
+  if (!targetNode) {
+    return { incoming: [], outgoing: [], wikilinkBacklinks: [], wikilinkTargets: [] };
+  }
+
+  const incoming: NodeEdgeConnection[] = [];
+  const outgoing: NodeEdgeConnection[] = [];
+
+  for (const edge of edges) {
+    if (edge.sourceId === nodeId) {
+      const other = nodeMap.get(edge.targetId);
+      if (other && other.id !== nodeId) outgoing.push({ edge, node: other });
+    } else if (edge.targetId === nodeId) {
+      const other = nodeMap.get(edge.sourceId);
+      if (other && other.id !== nodeId) incoming.push({ edge, node: other });
+    }
+  }
+
+  const titleToNode = new Map<string, NodeData>();
+  for (const n of nodes) {
+    const norm = n.title.trim().toLowerCase();
+    if (norm && !titleToNode.has(norm)) {
+      titleToNode.set(norm, n);
+    }
+  }
+
+  const wikilinkTargets = extractWikilinkTitles(targetNode.description).map((title) => ({
+    title,
+    node: titleToNode.get(title.toLowerCase()),
+  }));
+
+  const targetNorm = targetNode.title.trim().toLowerCase();
+  const wikilinkBacklinks: NodeData[] = [];
+  if (targetNorm) {
+    for (const candidate of nodes) {
+      if (candidate.id === nodeId) continue;
+      const refs = extractWikilinkTitles(candidate.description);
+      if (refs.some((r) => r.toLowerCase() === targetNorm)) {
+        wikilinkBacklinks.push(candidate);
+      }
+    }
+  }
+
+  return { incoming, outgoing, wikilinkBacklinks, wikilinkTargets };
+}
+
+export interface OutlineTreeItem {
+  node: NodeData;
+  depth: number;
+  parentId: string | null;
+  childCount: number;
+  isDisconnected: boolean;
+}
+
+/**
+ * Builds a deterministic DFS hierarchy outline of a board for the Obsidian-style Outline Explorer.
+ */
+export function buildHierarchyOutlineTree(
+  nodes: NodeData[],
+  edges: EdgeData[],
+): OutlineTreeItem[] {
+  if (nodes.length === 0) return [];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const childrenMap = new Map<string, string[]>();
+  const inDegree = new Map<string, number>(nodes.map((n) => [n.id, 0]));
+
+  for (const edge of edges) {
+    if (edge.type !== 'hierarchy') continue;
+    if (!nodeMap.has(edge.sourceId) || !nodeMap.has(edge.targetId)) continue;
+    const list = childrenMap.get(edge.sourceId) ?? [];
+    if (!list.includes(edge.targetId)) {
+      list.push(edge.targetId);
+      childrenMap.set(edge.sourceId, list);
+      inDegree.set(edge.targetId, (inDegree.get(edge.targetId) ?? 0) + 1);
+    }
+  }
+
+  const sortIds = (ids: string[]) =>
+    ids.sort((a, b) => {
+      const na = nodeMap.get(a)!;
+      const nb = nodeMap.get(b)!;
+      return na.position2D.y - nb.position2D.y || na.position2D.x - nb.position2D.x;
+    });
+
+  for (const [, list] of childrenMap) {
+    sortIds(list);
+  }
+
+  const items: OutlineTreeItem[] = [];
+  const visited = new Set<string>();
+
+  const dfs = (id: string, depth: number, parentId: string | null, isDisconnected: boolean) => {
+    if (visited.has(id)) return;
+    const node = nodeMap.get(id);
+    if (!node) return;
+    visited.add(id);
+    const children = childrenMap.get(id) ?? [];
+    items.push({
+      node,
+      depth,
+      parentId,
+      childCount: children.length,
+      isDisconnected,
+    });
+    for (const childId of children) {
+      dfs(childId, depth + 1, id, isDisconnected);
+    }
+  };
+
+  const roots = nodes
+    .filter((n) => (inDegree.get(n.id) ?? 0) === 0)
+    .sort((a, b) => a.position2D.y - b.position2D.y || a.position2D.x - b.position2D.x);
+
+  const connectedRoots = roots.filter((r) => (childrenMap.get(r.id)?.length ?? 0) > 0);
+  const isolatedRoots = roots.filter((r) => (childrenMap.get(r.id)?.length ?? 0) === 0);
+
+  for (const r of connectedRoots) {
+    dfs(r.id, 0, null, false);
+  }
+  for (const r of isolatedRoots) {
+    dfs(r.id, 0, null, connectedRoots.length > 0);
+  }
+
+  // Remaining nodes in hierarchy cycles
+  const remaining = nodes
+    .filter((n) => !visited.has(n.id))
+    .sort((a, b) => a.position2D.y - b.position2D.y || a.position2D.x - b.position2D.x);
+  for (const n of remaining) {
+    dfs(n.id, 0, null, true);
+  }
+
+  return items;
 }

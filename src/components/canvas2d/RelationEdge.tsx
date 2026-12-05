@@ -17,6 +17,7 @@ export interface RelationFlowEdgeData extends Record<string, unknown> {
   edge: EdgeData;
   sourceColor: string;
   targetColor: string;
+  targetDepth?: number;
   curveStyle: EdgeCurveStyle;
   isDimmed: boolean;
   isHighlighted: boolean;
@@ -40,6 +41,7 @@ function RelationEdgeComponent({
   const edge = data?.edge;
   const sourceColor = data?.sourceColor ?? '#38BDF8';
   const targetColor = data?.targetColor ?? '#0EA5E9';
+  const targetDepth = data?.targetDepth ?? 1;
   const curveStyle = data?.curveStyle ?? 'organic';
   const isDimmed = Boolean(data?.isDimmed);
   const isHighlighted = Boolean(data?.isHighlighted);
@@ -92,8 +94,10 @@ function RelationEdgeComponent({
           targetX,
           targetY,
           targetPosition,
-          curvature: isHierarchy ? 0.36 : 0.28,
+          curvature: isHierarchy ? 0.42 : 0.28,
         });
+
+  const baseHierarchyWidth = targetDepth <= 1 ? 3.1 : targetDepth === 2 ? 2.15 : 1.55;
 
   const commitLabel = () => {
     const trimmed = draftLabel.trim();
@@ -143,10 +147,20 @@ function RelationEdgeComponent({
         className={activeFlow ? 'nv-edge-flow' : undefined}
         style={{
           stroke: useGradient ? `url(#${gradId})` : solidStroke,
-          strokeWidth: selected ? 2.8 : isHighlighted ? 2.5 : isHierarchy ? 2.15 : 1.75,
+          strokeWidth: selected
+            ? isHierarchy
+              ? baseHierarchyWidth + 0.8
+              : 2.6
+            : isHighlighted
+              ? isHierarchy
+                ? baseHierarchyWidth + 0.4
+                : 2.3
+              : isHierarchy
+                ? baseHierarchyWidth
+                : 1.65,
           strokeDasharray: isHierarchy ? undefined : '6 4',
           strokeLinecap: 'round',
-          opacity: isDimmed ? 0.18 : selected || isHighlighted ? 1 : 0.88,
+          opacity: isDimmed ? 0.16 : selected || isHighlighted ? 1 : isHierarchy ? 0.86 : 0.78,
           transition: 'opacity 150ms ease, stroke-width 150ms ease',
         }}
       />

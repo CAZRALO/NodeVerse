@@ -107,7 +107,7 @@ export function CanvasContextMenu({
       ref={menuRef}
       role="menu"
       style={{ left, top, width: menuW }}
-      className="fixed z-50 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] p-1.5 shadow-2xl backdrop-blur-xl"
+      className="nv-glass-panel nv-pop-in fixed z-50 rounded-2xl p-1.5"
     >
       {target.kind === 'pane' && (
         <>

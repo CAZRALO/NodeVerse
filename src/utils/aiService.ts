@@ -6,9 +6,206 @@ import {
   type NodeData,
 } from '../types/graph';
 import { computeDagreLayout } from './autoLayout';
-import { parseMarkdownOutlineToGraph } from './exportImport';
+import {
+  buildExportMarkdown,
+  parseAndValidateGraphJson,
+  parseMarkdownOutlineToGraph,
+} from './exportImport';
+import {
+  parseFreeMindToGraph,
+  parseMermaidToGraph,
+  parseNotebookLmToGraph,
+  parseOpmlToGraph,
+} from './mindmapConnectors';
 
-export type AiProviderMode = 'local' | 'gemini' | 'openai';
+export type AiProviderMode =
+  | 'local'
+  | 'claude'
+  | 'chatgpt'
+  | 'gemini'
+  | 'antigravity'
+  | 'notebooklm'
+  | 'grok'
+  | 'deepseek'
+  | 'kimi'
+  | 'ollama'
+  | 'openai';
+
+export type AiProviderCategory = 'cloud' | 'local' | 'bridge';
+
+export interface AiProviderPreset {
+  id: Exclude<AiProviderMode, 'openai'>;
+  name: string;
+  vendor: string;
+  category: AiProviderCategory;
+  defaultBaseUrl: string;
+  defaultModel: string;
+  suggestedModels: string[];
+  requiresApiKey: boolean;
+  badgeColor: string;
+  keyPlaceholder?: string;
+  docsHintVi: string;
+  docsHintEn: string;
+}
+
+export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
+  {
+    id: 'claude',
+    name: 'Claude',
+    vendor: 'Anthropic',
+    category: 'cloud',
+    defaultBaseUrl: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-20250514',
+    suggestedModels: [
+      'claude-sonnet-4-20250514',
+      'claude-3-7-sonnet-latest',
+      'claude-3-5-haiku-latest',
+    ],
+    requiresApiKey: true,
+    badgeColor: '#D97706',
+    keyPlaceholder: 'sk-ant-...',
+    docsHintVi: 'Dùng Anthropic Messages API trực tiếp từ trình duyệt.',
+    docsHintEn: 'Uses Anthropic Messages API directly from browser.',
+  },
+  {
+    id: 'chatgpt',
+    name: 'ChatGPT',
+    vendor: 'OpenAI',
+    category: 'cloud',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4.1-mini',
+    suggestedModels: ['gpt-4.1-mini', 'gpt-4o-mini', 'gpt-4.1', 'o4-mini'],
+    requiresApiKey: true,
+    badgeColor: '#10B981',
+    keyPlaceholder: 'sk-proj-...',
+    docsHintVi: 'Hỗ trợ mọi endpoint tương thích OpenAI.',
+    docsHintEn: 'Supports OpenAI and any OpenAI-compatible endpoint.',
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    vendor: 'Google',
+    category: 'cloud',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    defaultModel: 'gemini-2.5-flash',
+    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+    requiresApiKey: true,
+    badgeColor: '#38BDF8',
+    keyPlaceholder: 'AIza...',
+    docsHintVi: 'Kết nối Google Gemini REST API với JSON mode.',
+    docsHintEn: 'Connects to Google Gemini REST API with JSON mode.',
+  },
+  {
+    id: 'grok',
+    name: 'Grok',
+    vendor: 'xAI',
+    category: 'cloud',
+    defaultBaseUrl: 'https://api.x.ai/v1',
+    defaultModel: 'grok-3-mini',
+    suggestedModels: ['grok-3-mini', 'grok-3', 'grok-2-latest'],
+    requiresApiKey: true,
+    badgeColor: '#64748B',
+    keyPlaceholder: 'xai-...',
+    docsHintVi: 'Kết nối xAI Grok API (tương thích OpenAI).',
+    docsHintEn: 'Connects to xAI Grok API (OpenAI-compatible).',
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    vendor: 'DeepSeek',
+    category: 'cloud',
+    defaultBaseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    suggestedModels: ['deepseek-chat', 'deepseek-reasoner'],
+    requiresApiKey: true,
+    badgeColor: '#6366F1',
+    keyPlaceholder: 'sk-...',
+    docsHintVi: 'Hỗ trợ DeepSeek V3 (deepseek-chat) & R1 (deepseek-reasoner).',
+    docsHintEn: 'Supports DeepSeek V3 (deepseek-chat) & R1 (deepseek-reasoner).',
+  },
+  {
+    id: 'kimi',
+    name: 'Kimi',
+    vendor: 'Moonshot AI',
+    category: 'cloud',
+    defaultBaseUrl: 'https://api.moonshot.ai/v1',
+    defaultModel: 'kimi-k2-0711-preview',
+    suggestedModels: ['kimi-k2-0711-preview', 'moonshot-v1-32k', 'moonshot-v1-8k'],
+    requiresApiKey: true,
+    badgeColor: '#0EA5E9',
+    keyPlaceholder: 'sk-...',
+    docsHintVi: 'Hỗ trợ Moonshot Global (.ai) hoặc China (.cn).',
+    docsHintEn: 'Supports Moonshot Global (.ai) or China (.cn).',
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama',
+    vendor: 'Local LLM',
+    category: 'local',
+    defaultBaseUrl: 'http://localhost:11434',
+    defaultModel: 'llama3.2',
+    suggestedModels: ['llama3.2', 'qwen2.5', 'deepseek-r1', 'gemma3', 'mistral'],
+    requiresApiKey: false,
+    badgeColor: '#F59E0B',
+    docsHintVi: 'Quét trực tiếp các model đã cài trên máy qua /api/tags.',
+    docsHintEn: 'Discovers locally installed models via /api/tags.',
+  },
+  {
+    id: 'antigravity',
+    name: 'Antigravity',
+    vendor: 'Agent Bridge',
+    category: 'bridge',
+    defaultBaseUrl: 'http://localhost:3000/v1',
+    defaultModel: 'antigravity-default',
+    suggestedModels: ['antigravity-default', 'gemini-2.5-pro', 'claude-sonnet-4'],
+    requiresApiKey: false,
+    badgeColor: '#A855F7',
+    keyPlaceholder: 'Optional bridge token',
+    docsHintVi: 'Kết nối local proxy endpoint hoặc dùng Prompt Bridge trao đổi context hai chiều.',
+    docsHintEn: 'Connect local proxy endpoint or use two-way Prompt Bridge.',
+  },
+  {
+    id: 'notebooklm',
+    name: 'NotebookLM',
+    vendor: 'Google Bridge',
+    category: 'bridge',
+    defaultBaseUrl: 'https://notebooklm.google.com',
+    defaultModel: 'notebooklm-bridge',
+    suggestedModels: ['notebooklm-bridge'],
+    requiresApiKey: false,
+    badgeColor: '#22C55E',
+    docsHintVi: 'Xuất Source Pack cho NotebookLM & nhập Study Guide / Briefing / FAQ thành Mindmap.',
+    docsHintEn: 'Export Source Pack for NotebookLM & import Study Guide / FAQ into Mindmap.',
+  },
+  {
+    id: 'local',
+    name: 'Local Free',
+    vendor: 'Offline Engine',
+    category: 'local',
+    defaultBaseUrl: '',
+    defaultModel: 'heuristic-v2',
+    suggestedModels: ['heuristic-v2'],
+    requiresApiKey: false,
+    badgeColor: '#14B8A6',
+    docsHintVi: 'Chạy 100% offline trên trình duyệt, không cần API key.',
+    docsHintEn: 'Runs 100% offline in-browser with zero API key.',
+  },
+] as const;
+
+export interface ProviderConnectionConfig {
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+  customModels?: string[];
+  lastTestedAt?: number;
+  lastTestOk?: boolean;
+  lastTestMessage?: string;
+}
+
+export interface AiConnectorsState {
+  activeProvider: Exclude<AiProviderMode, 'openai'>;
+  configs: Record<Exclude<AiProviderMode, 'openai'>, ProviderConnectionConfig>;
+}
 
 export interface AiConfig {
   provider: AiProviderMode;
@@ -17,7 +214,136 @@ export interface AiConfig {
   baseUrl: string;
 }
 
-const AI_CONFIG_KEY = 'nodeverse_ai_config_v1';
+const LEGACY_AI_CONFIG_KEY = 'nodeverse_ai_config_v1';
+const AI_CONNECTORS_KEY = 'nodeverse_ai_connectors_v2';
+
+export function normalizeProviderMode(mode?: string): Exclude<AiProviderMode, 'openai'> {
+  if (!mode) return 'local';
+  if (mode === 'openai') return 'chatgpt';
+  const found = AI_PROVIDER_PRESETS.find((p) => p.id === mode);
+  return found ? found.id : 'local';
+}
+
+export function getPresetForProvider(
+  mode: AiProviderMode,
+): AiProviderPreset {
+  const norm = normalizeProviderMode(mode);
+  return AI_PROVIDER_PRESETS.find((p) => p.id === norm) ?? AI_PROVIDER_PRESETS[AI_PROVIDER_PRESETS.length - 1];
+}
+
+function createDefaultConnectorsState(): AiConnectorsState {
+  const configs = {} as Record<Exclude<AiProviderMode, 'openai'>, ProviderConnectionConfig>;
+  for (const preset of AI_PROVIDER_PRESETS) {
+    configs[preset.id] = {
+      apiKey: '',
+      model: preset.defaultModel,
+      baseUrl: preset.defaultBaseUrl,
+      customModels: [],
+    };
+  }
+  return {
+    activeProvider: 'local',
+    configs,
+  };
+}
+
+export function loadAiConnectorsState(): AiConnectorsState {
+  const def = createDefaultConnectorsState();
+  try {
+    if (typeof localStorage === 'undefined') return def;
+
+    const rawV2 = localStorage.getItem(AI_CONNECTORS_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Partial<AiConnectorsState>;
+      const activeProvider = normalizeProviderMode(parsed.activeProvider);
+      const mergedConfigs = { ...def.configs };
+      for (const preset of AI_PROVIDER_PRESETS) {
+        const saved = parsed.configs?.[preset.id];
+        if (saved && typeof saved === 'object') {
+          mergedConfigs[preset.id] = {
+            apiKey: typeof saved.apiKey === 'string' ? saved.apiKey : '',
+            model: typeof saved.model === 'string' && saved.model ? saved.model : preset.defaultModel,
+            baseUrl:
+              typeof saved.baseUrl === 'string' && saved.baseUrl
+                ? saved.baseUrl
+                : preset.defaultBaseUrl,
+            customModels: Array.isArray(saved.customModels)
+              ? saved.customModels.filter((m): m is string => typeof m === 'string')
+              : [],
+            lastTestedAt: typeof saved.lastTestedAt === 'number' ? saved.lastTestedAt : undefined,
+            lastTestOk: typeof saved.lastTestOk === 'boolean' ? saved.lastTestOk : undefined,
+            lastTestMessage:
+              typeof saved.lastTestMessage === 'string' ? saved.lastTestMessage : undefined,
+          };
+        }
+      }
+      return { activeProvider, configs: mergedConfigs };
+    }
+
+    // Migrate legacy v1 config cleanly
+    const rawV1 = localStorage.getItem(LEGACY_AI_CONFIG_KEY);
+    if (rawV1) {
+      const parsed = JSON.parse(rawV1) as Partial<AiConfig>;
+      const migratedProvider = normalizeProviderMode(parsed.provider);
+      const preset = getPresetForProvider(migratedProvider);
+      def.activeProvider = migratedProvider;
+      def.configs[migratedProvider] = {
+        ...def.configs[migratedProvider],
+        apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
+        model: typeof parsed.model === 'string' && parsed.model ? parsed.model : preset.defaultModel,
+        baseUrl:
+          typeof parsed.baseUrl === 'string' && parsed.baseUrl
+            ? parsed.baseUrl
+            : preset.defaultBaseUrl,
+      };
+      saveAiConnectorsState(def);
+    }
+  } catch {
+    // ignore invalid JSON
+  }
+  return def;
+}
+
+export function saveAiConnectorsState(state: AiConnectorsState): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(AI_CONNECTORS_KEY, JSON.stringify(state));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function updateProviderConfig(
+  provider: AiProviderMode,
+  patch: Partial<ProviderConnectionConfig>,
+): AiConnectorsState {
+  const norm = normalizeProviderMode(provider);
+  const current = loadAiConnectorsState();
+  const next: AiConnectorsState = {
+    ...current,
+    configs: {
+      ...current.configs,
+      [norm]: {
+        ...current.configs[norm],
+        ...patch,
+      },
+    },
+  };
+  saveAiConnectorsState(next);
+  return next;
+}
+
+export function setActiveAiProvider(provider: AiProviderMode): AiConnectorsState {
+  const norm = normalizeProviderMode(provider);
+  const current = loadAiConnectorsState();
+  const next: AiConnectorsState = {
+    ...current,
+    activeProvider: norm,
+  };
+  saveAiConnectorsState(next);
+  return next;
+}
 
 export function getDefaultAiConfig(): AiConfig {
   return {
@@ -29,41 +355,87 @@ export function getDefaultAiConfig(): AiConfig {
 }
 
 export function loadAiConfig(): AiConfig {
-  const def = getDefaultAiConfig();
-  try {
-    if (typeof localStorage === 'undefined') return def;
-    const raw = localStorage.getItem(AI_CONFIG_KEY);
-    if (!raw) return def;
-    const parsed = JSON.parse(raw) as Partial<AiConfig>;
-    return {
-      provider:
-        parsed.provider === 'gemini' || parsed.provider === 'openai' || parsed.provider === 'local'
-          ? parsed.provider
-          : 'local',
-      apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-      model: typeof parsed.model === 'string' && parsed.model ? parsed.model : def.model,
-      baseUrl: typeof parsed.baseUrl === 'string' && parsed.baseUrl ? parsed.baseUrl : def.baseUrl,
-    };
-  } catch {
-    return def;
-  }
+  const state = loadAiConnectorsState();
+  const active = state.activeProvider;
+  const c = state.configs[active];
+  return {
+    provider: active,
+    apiKey: c.apiKey,
+    model: c.model,
+    baseUrl: c.baseUrl,
+  };
 }
 
 export function saveAiConfig(cfg: AiConfig): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(cfg));
-    }
-  } catch {
-    // ignore storage errors
-  }
+  const norm = normalizeProviderMode(cfg.provider);
+  const current = loadAiConnectorsState();
+  const preset = getPresetForProvider(norm);
+  const next: AiConnectorsState = {
+    activeProvider: norm,
+    configs: {
+      ...current.configs,
+      [norm]: {
+        ...current.configs[norm],
+        apiKey: cfg.apiKey,
+        model: cfg.model || preset.defaultModel,
+        baseUrl: cfg.baseUrl || preset.defaultBaseUrl,
+      },
+    },
+  };
+  saveAiConnectorsState(next);
 }
 
-async function callLlmJson(prompt: string, cfg: AiConfig): Promise<string> {
-  if (cfg.provider === 'gemini') {
+function normalizeOpenAiBase(baseUrl: string, fallback: string): string {
+  return (baseUrl || fallback).trim().replace(/\/+$/, '');
+}
+
+async function callOpenAiCompatibleChat(
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+  prompt: string,
+): Promise<string> {
+  const base = normalizeOpenAiBase(baseUrl, 'https://api.openai.com/v1');
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (apiKey.trim()) {
+    headers.Authorization = `Bearer ${apiKey.trim()}`;
+  }
+  const res = await fetch(`${base}/chat/completions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model,
+      temperature: 0.4,
+      messages: [
+        { role: 'system', content: 'Return strictly valid JSON only.' },
+        { role: 'user', content: prompt },
+      ],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`LLM API error (${res.status})`);
+  }
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return data.choices?.[0]?.message?.content ?? '';
+}
+
+export async function callLlmJson(prompt: string, cfg: AiConfig): Promise<string> {
+  const provider = normalizeProviderMode(cfg.provider);
+
+  if (provider === 'local') {
+    throw new Error('Local provider does not call external LLM.');
+  }
+
+  if (provider === 'gemini') {
     if (!cfg.apiKey.trim()) throw new Error('Gemini API key is required.');
+    const base = normalizeOpenAiBase(
+      cfg.baseUrl,
+      'https://generativelanguage.googleapis.com/v1beta',
+    );
     const model = cfg.model.trim() || 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey.trim())}`;
+    const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey.trim())}`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -81,35 +453,471 @@ async function callLlmJson(prompt: string, cfg: AiConfig): Promise<string> {
     return data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
   }
 
-  if (cfg.provider === 'openai') {
-    const base = cfg.baseUrl.replace(/\/+$/, '') || 'https://api.openai.com/v1';
-    const model = cfg.model.trim() || 'gpt-4o-mini';
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (cfg.apiKey.trim()) {
-      headers.Authorization = `Bearer ${cfg.apiKey.trim()}`;
-    }
-    const res = await fetch(`${base}/chat/completions`, {
+  if (provider === 'claude') {
+    if (!cfg.apiKey.trim()) throw new Error('Claude API key is required.');
+    const base = normalizeOpenAiBase(cfg.baseUrl, 'https://api.anthropic.com/v1');
+    const model = cfg.model.trim() || 'claude-sonnet-4-20250514';
+    const res = await fetch(`${base}/messages`, {
       method: 'POST',
-      headers,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': cfg.apiKey.trim(),
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
       body: JSON.stringify({
         model,
-        temperature: 0.4,
+        max_tokens: 2048,
+        system: 'Return strictly valid JSON only.',
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Claude API error (${res.status})`);
+    }
+    const data = (await res.json()) as {
+      content?: Array<{ type?: string; text?: string }>;
+    };
+    return data.content?.find((c) => typeof c.text === 'string')?.text ?? '';
+  }
+
+  if (provider === 'ollama') {
+    const base = normalizeOpenAiBase(cfg.baseUrl, 'http://localhost:11434');
+    const model = cfg.model.trim() || 'llama3.2';
+    const res = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        format: 'json',
         messages: [
           { role: 'system', content: 'Return strictly valid JSON only.' },
           { role: 'user', content: prompt },
         ],
       }),
     });
-    if (!res.ok) {
-      throw new Error(`LLM API error (${res.status})`);
+    if (res.status === 404) {
+      return callOpenAiCompatibleChat(`${base}/v1`, cfg.apiKey, model, prompt);
     }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    return data.choices?.[0]?.message?.content ?? '';
+    if (!res.ok) {
+      throw new Error(`Ollama API error (${res.status})`);
+    }
+    const data = (await res.json()) as { message?: { content?: string } };
+    return data.message?.content ?? '';
   }
 
-  throw new Error('Local provider does not call external LLM.');
+  if (provider === 'notebooklm') {
+    const base = (cfg.baseUrl || '').trim();
+    if (!base || base.startsWith('https://notebooklm.google.com')) {
+      throw new Error('NotebookLM uses Source Pack & Study Guide Bridge.');
+    }
+    return callOpenAiCompatibleChat(base, cfg.apiKey, cfg.model || 'notebooklm-bridge', prompt);
+  }
+
+  // chatgpt, grok, deepseek, kimi, antigravity
+  const preset = getPresetForProvider(provider);
+  return callOpenAiCompatibleChat(
+    cfg.baseUrl || preset.defaultBaseUrl,
+    cfg.apiKey,
+    cfg.model || preset.defaultModel,
+    prompt,
+  );
+}
+
+export interface DiscoveredModelInfo {
+  id: string;
+  detail?: string;
+}
+
+export interface ModelDiscoveryResult {
+  ok: boolean;
+  models: DiscoveredModelInfo[];
+  error?: string;
+}
+
+function formatBytesSize(bytes?: number): string | undefined {
+  if (!bytes || !Number.isFinite(bytes)) return undefined;
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+export async function fetchProviderModels(
+  provider: AiProviderMode,
+  config: ProviderConnectionConfig,
+): Promise<ModelDiscoveryResult> {
+  const norm = normalizeProviderMode(provider);
+  const preset = getPresetForProvider(norm);
+
+  if (norm === 'local' || norm === 'notebooklm') {
+    return {
+      ok: true,
+      models: preset.suggestedModels.map((id) => ({ id })),
+    };
+  }
+
+  try {
+    if (norm === 'ollama') {
+      const base = normalizeOpenAiBase(config.baseUrl, 'http://localhost:11434');
+      const res = await fetch(`${base}/api/tags`);
+      if (!res.ok) {
+        return {
+          ok: false,
+          models: [],
+          error: `Ollama HTTP ${res.status}. Kiểm tra ollama serve đang chạy tại ${base}.`,
+        };
+      }
+      const data = (await res.json()) as {
+        models?: Array<{ name?: string; model?: string; size?: number }>;
+      };
+      const items = (data.models ?? [])
+        .map((m) => ({
+          id: m.name || m.model || '',
+          detail: formatBytesSize(m.size),
+        }))
+        .filter((m) => Boolean(m.id));
+      return { ok: true, models: items };
+    }
+
+    if (norm === 'gemini') {
+      if (!config.apiKey.trim()) {
+        return { ok: false, models: [], error: 'Cần nhập Gemini API Key để tải danh sách model.' };
+      }
+      const base = normalizeOpenAiBase(
+        config.baseUrl,
+        'https://generativelanguage.googleapis.com/v1beta',
+      );
+      const res = await fetch(`${base}/models?key=${encodeURIComponent(config.apiKey.trim())}`);
+      if (!res.ok) {
+        return { ok: false, models: [], error: `Gemini HTTP ${res.status}` };
+      }
+      const data = (await res.json()) as {
+        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+      };
+      const items = (data.models ?? [])
+        .filter(
+          (m) =>
+            !m.supportedGenerationMethods ||
+            m.supportedGenerationMethods.includes('generateContent'),
+        )
+        .map((m) => ({ id: (m.name ?? '').replace(/^models\//, '') }))
+        .filter((m) => Boolean(m.id));
+      return { ok: true, models: items };
+    }
+
+    if (norm === 'claude') {
+      if (!config.apiKey.trim()) {
+        return { ok: false, models: [], error: 'Cần nhập Claude API Key.' };
+      }
+      const base = normalizeOpenAiBase(config.baseUrl, 'https://api.anthropic.com/v1');
+      const res = await fetch(`${base}/models`, {
+        headers: {
+          'x-api-key': config.apiKey.trim(),
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+      });
+      if (!res.ok) {
+        return { ok: false, models: [], error: `Claude HTTP ${res.status}` };
+      }
+      const data = (await res.json()) as { data?: Array<{ id?: string; display_name?: string }> };
+      const items = (data.data ?? [])
+        .map((m) => ({ id: m.id ?? '', detail: m.display_name }))
+        .filter((m) => Boolean(m.id));
+      return { ok: true, models: items };
+    }
+
+    // OpenAI-compatible: chatgpt, grok, deepseek, kimi, antigravity
+    const base = normalizeOpenAiBase(config.baseUrl, preset.defaultBaseUrl);
+    if (preset.requiresApiKey && !config.apiKey.trim()) {
+      return { ok: false, models: [], error: `Cần nhập API Key cho ${preset.name}.` };
+    }
+    const headers: Record<string, string> = {};
+    if (config.apiKey.trim()) {
+      headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+    }
+    const res = await fetch(`${base}/models`, { headers });
+    if (!res.ok) {
+      return { ok: false, models: [], error: `${preset.name} HTTP ${res.status}` };
+    }
+    const data = (await res.json()) as { data?: Array<{ id?: string }> };
+    const items = (data.data ?? [])
+      .map((m) => ({ id: m.id ?? '' }))
+      .filter((m) => Boolean(m.id))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    return { ok: true, models: items };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'Connection failed';
+    const extraHint =
+      norm === 'ollama'
+        ? ' (Gợi ý: chạy `OLLAMA_ORIGINS=* ollama serve` để cho phép kết nối từ trình duyệt)'
+        : '';
+    return { ok: false, models: [], error: `${rawMsg}${extraHint}` };
+  }
+}
+
+export async function testProviderConnection(
+  provider: AiProviderMode,
+  config: ProviderConnectionConfig,
+): Promise<{ ok: boolean; latencyMs: number; models?: DiscoveredModelInfo[]; message: string }> {
+  const start = Date.now();
+  const norm = normalizeProviderMode(provider);
+
+  if (norm === 'local') {
+    return {
+      ok: true,
+      latencyMs: Date.now() - start,
+      message: 'Local Heuristic Engine ready (offline).',
+    };
+  }
+
+  if (norm === 'notebooklm' && config.baseUrl.startsWith('https://notebooklm.google.com')) {
+    return {
+      ok: true,
+      latencyMs: Date.now() - start,
+      message: 'NotebookLM Source Pack & Study Guide Bridge ready.',
+    };
+  }
+
+  const discovery = await fetchProviderModels(norm, config);
+  const latencyMs = Date.now() - start;
+  if (discovery.ok) {
+    return {
+      ok: true,
+      latencyMs,
+      models: discovery.models,
+      message: `Connected (${discovery.models.length} models · ${latencyMs} ms)`,
+    };
+  }
+
+  return {
+    ok: false,
+    latencyMs,
+    message: discovery.error || 'Connection failed',
+  };
+}
+
+export function buildNotebookLmSourcePack(
+  boardName: string,
+  nodes: NodeData[],
+  edges: EdgeData[],
+  groups: GroupData[],
+  locale: 'vi' | 'en' = 'vi',
+): string {
+  const mdOutline = buildExportMarkdown(nodes, edges, groups, boardName);
+  const header =
+    locale === 'vi'
+      ? `# Gói Nguồn Tri Thức NodeVerse: ${boardName}\n> Dùng tài liệu này làm Source trong Google NotebookLM để tạo Study Guide, Audio Overview, FAQ hoặc mở rộng phân tích.\n\n`
+      : `# NodeVerse Knowledge Source Pack: ${boardName}\n> Upload or paste this document as a Source in Google NotebookLM to generate Study Guides, Audio Overviews, or FAQs.\n\n`;
+
+  const tagCounts = new Map<string, number>();
+  for (const n of nodes) {
+    for (const tg of n.tags) {
+      tagCounts.set(tg, (tagCounts.get(tg) ?? 0) + 1);
+    }
+  }
+  const topTags = Array.from(tagCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12)
+    .map(([tg, c]) => `#${tg} (${c})`)
+    .join(', ');
+
+  const summaryBlock =
+    locale === 'vi'
+      ? `## Tổng quan đồ thị\n- Số khái niệm (Nodes): ${nodes.length}\n- Số liên kết (Edges): ${edges.length}\n- Số nhóm (Groups): ${groups.length}\n${topTags ? `- Chủ đề nổi bật: ${topTags}\n` : ''}\n`
+      : `## Graph Summary\n- Concepts (Nodes): ${nodes.length}\n- Relationships (Edges): ${edges.length}\n- Groups: ${groups.length}\n${topTags ? `- Key Tags: ${topTags}\n` : ''}\n`;
+
+  return `${header}${summaryBlock}${mdOutline}`;
+}
+
+export function buildAntigravityPromptBridge(
+  boardName: string,
+  nodes: NodeData[],
+  edges: EdgeData[],
+  task: 'expand' | 'analyze' | 'restructure',
+  locale: 'vi' | 'en' = 'vi',
+): string {
+  const compact = {
+    board: boardName,
+    nodes: nodes.slice(0, 80).map((n) => ({
+      id: n.id,
+      title: n.title,
+      tags: n.tags,
+      notes: (n.description ?? '').slice(0, 180),
+    })),
+    edges: edges.slice(0, 120).map((e) => ({
+      sourceId: e.sourceId,
+      targetId: e.targetId,
+      type: e.type,
+      label: e.label ?? '',
+    })),
+  };
+
+  const taskDesc =
+    task === 'expand'
+      ? locale === 'vi'
+        ? 'Hãy mở rộng thêm 6–10 node con và liên kết chéo giá trị cho bản đồ kiến thức này.'
+        : 'Expand this knowledge graph with 6–10 insightful child nodes and cross-links.'
+      : task === 'analyze'
+        ? locale === 'vi'
+          ? 'Hãy phân tích lỗ hổng tư duy, phản biện và đề xuất các nhánh bổ sung dạng node mới.'
+          : 'Analyze blind spots, critiques, and propose missing concept nodes and relation edges.'
+        : locale === 'vi'
+          ? 'Hãy tái cấu trúc và phân nhóm lại toàn bộ bản đồ thành cấu trúc rõ ràng hơn.'
+          : 'Restructure and group this mindmap into a clearer hierarchy and cross-linked graph.';
+
+  return `${taskDesc}
+
+Return strictly JSON matching:
+{
+  "nodes": [{ "id": "n1", "title": "...", "description": "...", "tags": ["..."], "group": "..." }],
+  "edges": [{ "sourceId": "n1", "targetId": "n2", "type": "hierarchy" | "relation", "label": "..." }]
+}
+
+Current NodeVerse Graph:
+${JSON.stringify(compact, null, 2)}`;
+}
+
+export function parseExternalBridgeOutput(
+  rawText: string,
+  boardId = DEFAULT_BOARD_ID,
+): { ok: true; payload: { nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] } } | { ok: false; error: string } {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Nội dung dán vào đang trống.' };
+  }
+
+  // 1. JSON Graph (from Antigravity / LLM / NodeVerse export)
+  if (trimmed.startsWith('{') || /```json/i.test(trimmed)) {
+    try {
+      const jsonBlock = trimmed.match(/```json\s*([\s\S]*?)```/i)?.[1] ?? trimmed;
+      const obj = JSON.parse(jsonBlock) as {
+        nodes?: Array<{
+          id?: string;
+          title?: string;
+          description?: string;
+          tags?: string[];
+          group?: string;
+          position2D?: { x: number; y: number };
+        }>;
+        edges?: Array<{ sourceId?: string; targetId?: string; type?: string; label?: string }>;
+      };
+
+      if (Array.isArray(obj.nodes) && obj.nodes.length > 0 && obj.nodes[0].position2D) {
+        const res = parseAndValidateGraphJson(jsonBlock);
+        if (res.ok) return res;
+      }
+
+      if (Array.isArray(obj.nodes) && obj.nodes.length > 0) {
+        const now = Date.now();
+        const stamp = now.toString(36);
+        const groupMap = new Map<string, GroupData>();
+        const idMap = new Map<string, string>();
+        const nodes: NodeData[] = [];
+
+        obj.nodes.forEach((n, idx) => {
+          const origId = n.id || `br-${idx}`;
+          const nid = `node-br-${stamp}-${idx}`;
+          idMap.set(origId, nid);
+
+          let groupId: string | null = null;
+          if (n.group && n.group.trim()) {
+            const gName = n.group.trim();
+            if (!groupMap.has(gName)) {
+              groupMap.set(gName, {
+                id: `grp-br-${stamp}-${groupMap.size}`,
+                boardId,
+                name: gName,
+                color: NODE_COLOR_PALETTE[groupMap.size % NODE_COLOR_PALETTE.length],
+                collapsed: false,
+                updatedAt: now,
+                syncStatus: 'dirty',
+              });
+            }
+            groupId = groupMap.get(gName)!.id;
+          }
+
+          nodes.push({
+            id: nid,
+            boardId,
+            title: (n.title || `Concept ${idx + 1}`).slice(0, 160),
+            description: n.description ?? '',
+            color: groupId
+              ? groupMap.get(n.group!.trim())!.color
+              : NODE_COLOR_PALETTE[idx % NODE_COLOR_PALETTE.length],
+            tags: Array.isArray(n.tags) ? n.tags.slice(0, 6) : [],
+            groupId,
+            position2D: { x: 100 + (idx % 4) * 260, y: 100 + Math.floor(idx / 4) * 120 },
+            createdAt: now,
+            updatedAt: now,
+            syncStatus: 'dirty',
+          });
+        });
+
+        const edges: EdgeData[] = [];
+        for (const e of obj.edges ?? []) {
+          const src = e.sourceId ? idMap.get(e.sourceId) : undefined;
+          const tgt = e.targetId ? idMap.get(e.targetId) : undefined;
+          if (!src || !tgt || src === tgt) continue;
+          edges.push({
+            id: `edge-br-${stamp}-${edges.length}`,
+            boardId,
+            sourceId: src,
+            targetId: tgt,
+            type: e.type === 'relation' ? 'relation' : 'hierarchy',
+            direction: 'forward',
+            label: e.label ?? '',
+            color: e.type === 'relation' ? '#A855F7' : '#38BDF8',
+            updatedAt: now,
+            syncStatus: 'dirty',
+          });
+        }
+
+        const groups = Array.from(groupMap.values());
+        const laidOut = computeDagreLayout(nodes, edges, groups, 'LR');
+        return {
+          ok: true,
+          payload: {
+            nodes: nodes.map((n) => ({
+              ...n,
+              position2D: laidOut.nodePositions.get(n.id) ?? n.position2D,
+            })),
+            edges,
+            groups: groups.map((g) => ({
+              ...g,
+              ...(laidOut.groupBounds.get(g.id) ?? {}),
+            })),
+          },
+        };
+      }
+    } catch {
+      // fall through to other format detectors
+    }
+  }
+
+  // 2. OPML XML
+  if (/<opml\b/i.test(trimmed) || /<outline\b/i.test(trimmed)) {
+    return parseOpmlToGraph(trimmed, boardId);
+  }
+
+  // 3. FreeMind .mm XML
+  if (/<map\b/i.test(trimmed) || /<node\b[^>]*TEXT=/i.test(trimmed)) {
+    return parseFreeMindToGraph(trimmed, boardId);
+  }
+
+  // 4. Mermaid mindmap / flowchart
+  if (/^(?:mindmap|flowchart|graph)\b/i.test(trimmed)) {
+    return parseMermaidToGraph(trimmed, boardId);
+  }
+
+  // 5. NotebookLM / Rich Markdown Outline
+  if (/\*\*[A-Za-z0-9À-ỹ]/.test(trimmed) || /^(?:Q|Question|Câu hỏi)\s*:/im.test(trimmed)) {
+    const nlm = parseNotebookLmToGraph(trimmed, boardId);
+    if (nlm.ok) return nlm;
+  }
+
+  return parseMarkdownOutlineToGraph(trimmed, boardId);
 }
 
 function extractJsonBlock<T>(raw: string): T {
@@ -172,25 +980,38 @@ function extractKeywords(text: string, max = 3): string[] {
 
 export async function generateGraphFromText(
   rawText: string,
-  options: { locale: 'vi' | 'en'; mode?: 'mindmap' | 'concept'; boardId?: string },
+  options: {
+    locale: 'vi' | 'en';
+    mode?: 'mindmap' | 'concept';
+    boardId?: string;
+    contextNodes?: NodeData[];
+  },
 ): Promise<{ nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] }> {
   const clean = rawText.trim();
   if (!clean) {
-    throw new Error(options.locale === 'vi' ? 'Vui lòng nhập nội dung văn bản.' : 'Please enter source text.');
+    throw new Error(
+      options.locale === 'vi' ? 'Vui lòng nhập nội dung văn bản.' : 'Please enter source text.',
+    );
   }
 
   const cfg = loadAiConfig();
   const boardId = options.boardId ?? DEFAULT_BOARD_ID;
 
-  if (cfg.provider !== 'local') {
+  if (normalizeProviderMode(cfg.provider) !== 'local') {
     try {
+      const ctxLines = (options.contextNodes ?? [])
+        .slice(0, 15)
+        .map((n) => `- ${n.title}`)
+        .join('\n');
+      const ctxSection = ctxLines ? `\nReference Mindmap Context:\n${ctxLines}\n` : '';
+
       const prompt = `Convert the following text into a structured mindmap & knowledge graph in ${options.locale === 'vi' ? 'Vietnamese' : 'English'}.
 Return JSON with shape:
 {
   "nodes": [{ "id": "n1", "title": "Short title", "description": "Optional note", "tags": ["tag1"], "group": "Optional group name", "icon": "Optional single emoji" }],
   "edges": [{ "sourceId": "n1", "targetId": "n2", "type": "hierarchy" | "relation", "label": "optional relation label" }]
 }
-Text:
+${ctxSection}Text:
 ${clean.slice(0, 8000)}`;
 
       const raw = await callLlmJson(prompt, cfg);
@@ -338,7 +1159,8 @@ ${clean.slice(0, 8000)}`;
   ];
 
   const edges: EdgeData[] = [];
-  const bodySegments = paragraphs.length > 1 ? paragraphs.slice(1) : clean.split(/[,;]+/).slice(0, 6);
+  const bodySegments =
+    paragraphs.length > 1 ? paragraphs.slice(1) : clean.split(/[,;]+/).slice(0, 6);
 
   bodySegments.forEach((seg, idx) => {
     const cleanedSeg = seg.trim();
@@ -420,7 +1242,7 @@ export async function expandNodeIdeas(
   locale: 'vi' | 'en',
 ): Promise<ExpandedIdeaItem[]> {
   const cfg = loadAiConfig();
-  if (cfg.provider !== 'local') {
+  if (normalizeProviderMode(cfg.provider) !== 'local') {
     try {
       const prompt = `Generate 4 concise ${style} child sub-nodes for mindmap node "${node.title}" (notes: "${node.description ?? ''}") in ${locale === 'vi' ? 'Vietnamese' : 'English'}.
 Return JSON: { "ideas": [{ "title": "...", "description": "...", "tags": ["..."] }] }`;
@@ -508,7 +1330,7 @@ export async function discoverHiddenRelations(
   }
 
   const cfg = loadAiConfig();
-  if (cfg.provider !== 'local') {
+  if (normalizeProviderMode(cfg.provider) !== 'local') {
     try {
       const compactNodes = nodes.slice(0, 40).map((n) => ({
         id: n.id,
@@ -619,9 +1441,11 @@ export async function askGraphQuestion(
   nodes: NodeData[],
   edges: EdgeData[],
   locale: 'vi' | 'en',
+  contextNodes: NodeData[] = [],
 ): Promise<GraphAnswerResult> {
+  const combinedNodes = [...nodes, ...contextNodes];
   const qTokens = tokenize(question).filter((w) => !STOP_WORDS.has(w));
-  const scored = nodes
+  const scored = combinedNodes
     .map((n) => {
       const hay = `${n.title} ${n.description ?? ''} ${n.tags.join(' ')}`.toLowerCase();
       let score = 0;
@@ -634,11 +1458,13 @@ export async function askGraphQuestion(
     .sort((a, b) => b.score - a.score);
 
   const topNodes = (scored.some((s) => s.score > 0) ? scored.filter((s) => s.score > 0) : scored)
-    .slice(0, 6)
+    .slice(0, 8)
     .map((s) => s.node);
 
+  const activeNodeIds = new Set(nodes.map((n) => n.id));
+
   const cfg = loadAiConfig();
-  if (cfg.provider !== 'local' && topNodes.length > 0) {
+  if (normalizeProviderMode(cfg.provider) !== 'local' && topNodes.length > 0) {
     try {
       const context = topNodes.map((n) => ({
         id: n.id,
@@ -659,12 +1485,11 @@ Return JSON: { "answer": "...", "citedNodeIds": ["id1", "id2"] }`;
       const raw = await callLlmJson(prompt, cfg);
       const parsed = extractJsonBlock<GraphAnswerResult>(raw);
       if (parsed.answer) {
-        const validIds = new Set(nodes.map((n) => n.id));
         return {
           answer: parsed.answer,
           citedNodeIds: Array.isArray(parsed.citedNodeIds)
-            ? parsed.citedNodeIds.filter((id) => validIds.has(id))
-            : topNodes.map((n) => n.id),
+            ? parsed.citedNodeIds.filter((id) => activeNodeIds.has(id))
+            : topNodes.filter((n) => activeNodeIds.has(n.id)).map((n) => n.id),
         };
       }
     } catch {
@@ -695,6 +1520,6 @@ Return JSON: { "answer": "...", "citedNodeIds": ["id1", "id2"] }`;
 
   return {
     answer: `${intro}\n\n${lines.join('\n')}`,
-    citedNodeIds: topNodes.map((n) => n.id),
+    citedNodeIds: topNodes.filter((n) => activeNodeIds.has(n.id)).map((n) => n.id),
   };
 }

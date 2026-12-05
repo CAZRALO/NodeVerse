@@ -50,7 +50,7 @@ export function TabletFloatingBar({
         role="toolbar"
         aria-label={t.toolbar.tabletAria}
         {...({ focusgroup: 'toolbar wrap' } as Record<string, string>)}
-        className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] p-1.5 shadow-xl backdrop-blur-xl"
+        className="nv-pill-dock pointer-events-auto flex items-center gap-1 rounded-full p-1.5"
       >
         <div role="group" aria-label={t.toolbar.groupQuickActions} className="flex items-center gap-1">
           <button
@@ -154,7 +154,7 @@ export function TabletFloatingBar({
               onClick={onOpenAi}
               title="AI Assistant"
               aria-label="AI Assistant"
-              className="toolbar-btn-hover flex h-11 w-11 items-center justify-center rounded-xl text-purple-400"
+              className="toolbar-btn-hover flex h-11 w-11 items-center justify-center rounded-xl text-[var(--nv-studio)]"
             >
               <Wand2 className="h-4.5 w-4.5" aria-hidden="true" />
             </button>
