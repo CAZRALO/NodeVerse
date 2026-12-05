@@ -1,0 +1,18 @@
+[package]
+name = "nexus-mind"
+version = "1.0.0"
+description = "Nexus Mind — 2D Mindmap & 3D Relationship Graph"
+authors = ["NodeVerse"]
+edition = "2021"
+
+[lib]
+name = "nexus_mind_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

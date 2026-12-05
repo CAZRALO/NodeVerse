@@ -1,0 +1,215 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root {
+  color-scheme: dark;
+  --color-canvas: #0b1120;
+  --color-chrome: #0f172a;
+  --color-surface: #1b2336;
+  --color-muted: #272f42;
+  --color-border: #334155;
+  --color-border-strong: #475569;
+  --color-text: #f8fafc;
+  --color-text-muted: #94a3b8;
+  --color-accent: #22c55e;
+  --color-cyan: #38bdf8;
+  --color-destructive: #ef4444;
+  --scrollbar-track: #0f172a;
+  --scrollbar-thumb: #475569;
+  accent-color: var(--color-accent);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  font-family: 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.font-mono-heading {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--color-canvas);
+  color: var(--color-text);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Scrollbar styling + @supports legacy WebKit fallback per modern-web-guidance */
+.nexus-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  :root,
+  .nexus-scroll {
+    scrollbar-width: auto;
+  }
+
+  .nexus-scroll::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .nexus-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  .nexus-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+    border: 2px solid var(--scrollbar-track);
+  }
+}
+
+/* Native <dialog> modal rules (dialog + light-dismiss-a-dialog) */
+dialog.nexus-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  margin: auto;
+  max-height: min(88dvh, 760px);
+  width: min(92vw, 560px);
+  border-radius: 16px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-chrome);
+  color: var(--color-text);
+  padding: 0;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+dialog.nexus-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.nexus-dialog::backdrop {
+  background-color: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Toolbar & control accessibility (modern-web-guidance toolbar) */
+[role="toolbar"] button {
+  min-inline-size: 36px;
+  min-block-size: 36px;
+  cursor: pointer;
+}
+
+[role="toolbar"] button:focus-visible,
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--color-cyan);
+  outline-offset: 2px;
+}
+
+[role="toolbar"] button[aria-pressed="true"] {
+  background-color: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+  border-color: rgba(34, 197, 94, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.35);
+}
+
+[role="toolbar"] button[aria-disabled="true"] {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+[role="toolbar"] [role="separator"] {
+  border-color: var(--color-border);
+}
+
+@media (pointer: coarse) {
+  [role="toolbar"] button {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+
+@media (hover: hover) {
+  .toolbar-btn-hover:hover:not([aria-disabled="true"]) {
+    background-color: rgba(51, 65, 85, 0.65);
+    color: #f8fafc;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Forced colors support */
+@media (forced-colors: active) {
+  [role="toolbar"] button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* React Flow dark OLED theme overrides */
+.react-flow__pane {
+  cursor: grab;
+}
+
+.react-flow__pane.dragging {
+  cursor: grabbing;
+}
+
+.react-flow__controls {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid #334155;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.react-flow__controls-button {
+  background: transparent;
+  border-bottom: 1px solid #1e293b;
+  color: #cbd5e1;
+  fill: currentColor;
+  width: 32px;
+  height: 32px;
+}
+
+.react-flow__controls-button:hover {
+  background: #1e293b;
+  color: #f8fafc;
+}
+
+.react-flow__controls-button svg {
+  max-width: 14px;
+  max-height: 14px;
+}
+
+.react-flow__minimap {
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid #334155;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.react-flow__selection {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px dashed rgba(56, 189, 248, 0.75);
+}
+
+/* Safe area helpers for mobile devices */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0.25rem, env(safe-area-inset-top));
+}
