@@ -272,8 +272,8 @@ export async function replaceBoardLocal(
   });
 }
 
-export async function seedStarterGraphIfNeeded(): Promise<void> {
-  const now = Date.now();
+export async function seedStarterGraphIfNeeded(locale: 'vi' | 'en' = 'vi'): Promise<void> {
+  const seedTs = 1000;
   const boardCount = await localDb.boards.count();
   if (boardCount === 0) {
     await localDb.boards.put({
@@ -281,15 +281,16 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
       name: 'NodeVerse Workspace',
       color: '#38BDF8',
       icon: '🧠',
-      createdAt: now,
-      updatedAt: now,
-      syncStatus: 'dirty',
+      createdAt: seedTs,
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     });
   }
 
   const seeded = await localDb.meta.get('starter_seeded');
   const existingCount = await localDb.nodes.count();
   if (seeded || existingCount > 0) return;
+  const isVi = locale === 'vi';
   const groupCoreId = 'grp-core';
   const groupKnowledgeId = 'grp-knowledge';
 
@@ -297,24 +298,24 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
     {
       id: groupCoreId,
       boardId: DEFAULT_BOARD_ID,
-      name: 'Ý tưởng cốt lõi',
+      name: isVi ? 'Ý tưởng cốt lõi' : 'Core Workspace',
       color: '#38BDF8',
       collapsed: false,
-      position2D: { x: 280, y: 120 },
-      dimensions2D: { width: 630, height: 320 },
-      updatedAt: now,
-      syncStatus: 'dirty',
+      position2D: { x: 964, y: 49 },
+      dimensions2D: { width: 616, height: 320 },
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: groupKnowledgeId,
       boardId: DEFAULT_BOARD_ID,
-      name: 'Kiến thức liên kết',
+      name: isVi ? 'Kiến thức liên kết' : 'Connected Knowledge',
       color: '#A855F7',
       collapsed: false,
-      position2D: { x: 280, y: 470 },
-      dimensions2D: { width: 630, height: 220 },
-      updatedAt: now,
-      syncStatus: 'dirty',
+      position2D: { x: 4, y: 164 },
+      dimensions2D: { width: 590, height: 224 },
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
   ];
 
@@ -323,93 +324,106 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
       id: 'node-root',
       boardId: DEFAULT_BOARD_ID,
       title: 'NodeVerse',
-      description:
-        '# Hệ thống Tư duy Đa chiều\n- **2D Mindmap** thao tác nhanh bằng phím tắt\n- **3D Graph** trực quan hóa mối quan hệ chéo\n- **Local-first** lưu ngay vào IndexedDB',
+      description: isVi
+        ? '# Hệ thống Tư duy Đa chiều\n- **2D Mindmap** thao tác nhanh bằng phím tắt (`Tab` / `Enter` / `↑↓←→`)\n- **3D Graph & Universe** trực quan hóa mối quan hệ chéo\n- **AI Studio** & `Ctrl+K` Command Palette hỗ trợ mở rộng ý tưởng'
+        : '# Multi-Dimensional Thinking Studio\n- **2D Mindmap** with fast keyboard authoring (`Tab` / `Enter` / `Arrows`)\n- **3D Graph & Universe** for visualizing cross-board links\n- **AI Studio** & `Ctrl+K` Command Palette built right beside your map',
       color: '#22C55E',
       tags: ['core', 'workspace'],
       groupId: null,
-      position2D: { x: 20, y: 310 },
-      createdAt: now,
-      updatedAt: now,
-      syncStatus: 'dirty',
+      position2D: { x: 660, y: 270 },
+      createdAt: seedTs,
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'node-mindmap',
       boardId: DEFAULT_BOARD_ID,
-      title: 'Sơ đồ Tư duy 2D',
-      description: 'Nhấn `Tab` để thêm nhánh con hoặc `Enter` để tạo nhánh ngang cấp.',
+      title: isVi ? 'Sơ đồ Tư duy 2D' : '2D Mindmap Canvas',
+      description: isVi
+        ? 'Nhấn `Tab` để thêm nhánh con, `Enter` để tạo nhánh ngang cấp, hoặc nhấn `Ctrl+K` để mở bảng lệnh.'
+        : 'Press `Tab` to add a child node, `Enter` for a sibling, or `Ctrl+K` to open the Command Palette.',
       color: '#38BDF8',
       tags: ['2d', 'mindmap'],
       groupId: groupCoreId,
-      position2D: { x: 320, y: 185 },
-      createdAt: now,
-      updatedAt: now,
-      syncStatus: 'dirty',
+      position2D: { x: 1000, y: 170 },
+      createdAt: seedTs,
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'node-shortcuts',
       boardId: DEFAULT_BOARD_ID,
-      title: 'Phím tắt & Thao tác nhanh',
-      description: '- Double-click vùng trống để tạo node\n- Kéo dây nối giữa 2 node bất kỳ',
+      title: isVi ? 'Phím tắt & Thao tác nhanh' : 'Shortcuts & Fast Authoring',
+      description: isVi
+        ? '- Double-click vùng trống để tạo node\n- Kéo node thả vào node khác để đổi nhánh cha\n- Bật **Study Mode** để tự kiểm tra trí nhớ'
+        : '- Double-click empty canvas to create a node\n- Drag a node onto another to reparent\n- Toggle **Study Mode** for active recall',
       color: '#38BDF8',
       tags: ['productivity'],
       groupId: groupCoreId,
-      position2D: { x: 650, y: 185 },
-      createdAt: now,
-      updatedAt: now,
-      syncStatus: 'dirty',
+      position2D: { x: 1300, y: 105 },
+      createdAt: seedTs,
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'node-grouping',
       boardId: DEFAULT_BOARD_ID,
-      title: 'Gom nhóm & Thu gọn',
-      description: 'Giữ `Shift` + kéo chuột hoặc bật **Lasso** để gom nhóm các node.',
+      title: isVi ? 'Gom nhóm & Thu gọn' : 'Groups & Subtree Collapse',
+      description: isVi
+        ? 'Giữ `Shift` + kéo chuột hoặc bật **Lasso** để gom nhóm các node (`Ctrl+G`).'
+        : 'Hold `Shift` + drag or use **Lasso** to group nodes (`Ctrl+G`) and collapse subtrees.',
       color: '#14B8A6',
       tags: ['group'],
       groupId: groupCoreId,
-      position2D: { x: 650, y: 325 },
-      createdAt: now,
-      updatedAt: now,
-      syncStatus: 'dirty',
+      position2D: { x: 1300, y: 245 },
+      createdAt: seedTs,
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'node-3d-graph',
       boardId: DEFAULT_BOARD_ID,
-      title: 'Đồ thị Quan hệ 3D',
-      description: 'Chuyển sang **3D View** để xem cấu trúc lực và tập trung vào cụm liên kết.',
+      title: isVi ? 'Đồ thị Quan hệ 3D' : '3D Knowledge Graph',
+      description: isVi
+        ? 'Chuyển sang **3D View** hoặc **Universe 3D** để xem cấu trúc lực và liên kết giữa nhiều bảng.'
+        : 'Switch to **3D View** or **Universe 3D** to explore force layouts and cross-board bridges.',
       color: '#A855F7',
       tags: ['3d', 'threejs'],
       groupId: groupKnowledgeId,
-      position2D: { x: 320, y: 535 },
-      createdAt: now,
-      updatedAt: now,
-      syncStatus: 'dirty',
+      position2D: { x: 330, y: 220 },
+      createdAt: seedTs,
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'node-crosslink',
       boardId: DEFAULT_BOARD_ID,
-      title: 'Móc nối chéo (n-n)',
-      description: 'Cho phép gán nhãn mối quan hệ, đổi chiều mũi tên và kiểu nét đứt.',
+      title: isVi ? 'Móc nối chéo & Wikilink' : 'Cross-Links & [[Wikilinks]]',
+      description: isVi
+        ? 'Gán nhãn mối quan hệ, đổi chiều mũi tên, dùng `[[Tên Node]]` để tạo Backlinks hai chiều.'
+        : 'Label relations, flip arrow directions, and write `[[Node Title]]` for instant backlinks.',
       color: '#EC4899',
       tags: ['relation'],
       groupId: groupKnowledgeId,
-      position2D: { x: 650, y: 535 },
-      createdAt: now,
-      updatedAt: now,
-      syncStatus: 'dirty',
+      position2D: { x: 40, y: 220 },
+      createdAt: seedTs,
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'node-sync',
       boardId: DEFAULT_BOARD_ID,
-      title: 'Đồng bộ Đa nền tảng',
-      description: 'IndexedDB offline-first + Supabase Realtime cho **Windows** & **Android**.',
+      title: isVi ? 'Lưu tự động & Đồng bộ Cloud' : 'Auto-Save & Cloud Sync',
+      description: isVi
+        ? 'Tự động lưu an toàn và đồng bộ đa thiết bị qua **Google Drive**, **OneDrive**, **Dropbox**, **WPS** & Cloud.'
+        : 'Automatic saving with multi-device sync via **Google Drive**, **OneDrive**, **Dropbox**, **WPS** & Cloud.',
       color: '#F59E0B',
-      tags: ['offline-first', 'cloud'],
+      tags: ['sync', 'cloud'],
       groupId: null,
-      position2D: { x: 320, y: 740 },
-      createdAt: now,
-      updatedAt: now,
-      syncStatus: 'dirty',
+      position2D: { x: 1000, y: 420 },
+      createdAt: seedTs,
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
   ];
 
@@ -422,8 +436,8 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
       type: 'hierarchy',
       direction: 'forward',
       color: '#38BDF8',
-      updatedAt: now,
-      syncStatus: 'dirty',
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'edge-2',
@@ -433,8 +447,8 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
       type: 'hierarchy',
       direction: 'forward',
       color: '#38BDF8',
-      updatedAt: now,
-      syncStatus: 'dirty',
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'edge-3',
@@ -444,8 +458,8 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
       type: 'hierarchy',
       direction: 'forward',
       color: '#14B8A6',
-      updatedAt: now,
-      syncStatus: 'dirty',
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'edge-4',
@@ -455,8 +469,8 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
       type: 'hierarchy',
       direction: 'forward',
       color: '#A855F7',
-      updatedAt: now,
-      syncStatus: 'dirty',
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'edge-5',
@@ -466,8 +480,8 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
       type: 'hierarchy',
       direction: 'forward',
       color: '#EC4899',
-      updatedAt: now,
-      syncStatus: 'dirty',
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'edge-6',
@@ -477,44 +491,44 @@ export async function seedStarterGraphIfNeeded(): Promise<void> {
       type: 'hierarchy',
       direction: 'forward',
       color: '#F59E0B',
-      updatedAt: now,
-      syncStatus: 'dirty',
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'edge-cross-1',
       boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-grouping',
       targetId: 'node-3d-graph',
-      label: 'tạo cụm lực',
+      label: isVi ? 'tạo cụm lực' : 'clusters in 3D',
       type: 'relation',
       direction: 'forward',
       color: '#A855F7',
-      updatedAt: now,
-      syncStatus: 'dirty',
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'edge-cross-2',
       boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-crosslink',
       targetId: 'node-mindmap',
-      label: 'mở rộng cấu trúc',
+      label: isVi ? 'mở rộng cấu trúc' : 'enriches map',
       type: 'relation',
       direction: 'both',
       color: '#EC4899',
-      updatedAt: now,
-      syncStatus: 'dirty',
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
     {
       id: 'edge-cross-3',
       boardId: DEFAULT_BOARD_ID,
       sourceId: 'node-sync',
       targetId: 'node-3d-graph',
-      label: 'dùng chung dữ liệu',
+      label: isVi ? 'dùng chung dữ liệu' : 'shared graph',
       type: 'relation',
       direction: 'forward',
       color: '#F59E0B',
-      updatedAt: now,
-      syncStatus: 'dirty',
+      updatedAt: seedTs,
+      syncStatus: 'synced',
     },
   ];
 

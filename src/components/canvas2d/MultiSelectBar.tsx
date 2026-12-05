@@ -8,7 +8,7 @@ export function MultiSelectBar(): React.ReactElement | null {
   const t = useI18n();
   const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
   const createGroupFromSelection = useGraphStore((s) => s.createGroupFromSelection);
-  const updateNode = useGraphStore((s) => s.updateNode);
+  const updateNodesBulk = useGraphStore((s) => s.updateNodesBulk);
   const deleteNodes = useGraphStore((s) => s.deleteNodes);
   const clearSelection = useGraphStore((s) => s.clearSelection);
 
@@ -18,7 +18,7 @@ export function MultiSelectBar(): React.ReactElement | null {
     <div
       role="region"
       aria-label={t.canvas2d.multiSelectAria}
-      className="pointer-events-auto absolute left-1/2 top-16 z-20 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-3 py-2 shadow-xl backdrop-blur-xl lg:top-3"
+      className="nv-slide-up pointer-events-auto absolute bottom-20 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-3 py-2 shadow-xl backdrop-blur-xl lg:bottom-4"
     >
       <span className="font-mono-heading whitespace-nowrap text-xs font-semibold text-[var(--nv-accent)]">
         {t.canvas2d.selectedCount(selectedNodeIds.length)}
@@ -40,7 +40,7 @@ export function MultiSelectBar(): React.ReactElement | null {
           <button
             key={color}
             type="button"
-            onClick={() => selectedNodeIds.forEach((id) => updateNode(id, { color }))}
+            onClick={() => updateNodesBulk(selectedNodeIds, { color })}
             title={t.canvas2d.batchColorTitle(color)}
             aria-label={t.canvas2d.batchColorAria(color)}
             style={{ backgroundColor: color }}

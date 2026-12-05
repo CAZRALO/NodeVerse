@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardData, EdgeData, NodeData } from '../../types/graph';
 import {
   AI_PROVIDER_PRESETS,
+  AiProviderError,
   askGraphQuestion,
   buildAntigravityPromptBridge,
   buildNotebookLmSourcePack,
@@ -416,5 +417,73 @@ describe('Multi-Provider AI & Mindmap Connectors', () => {
     };
     const portalBridges = computeCrossBoardBridges(boards, [nodes[0], targetNode]);
     expect(portalBridges.some((b) => b.sourceNodeId === 'n-root' && b.targetNodeId === 'b2-root' && b.reason.includes('Mindmap'))).toBe(true);
+  });
+
+  it('throws AiProviderError transparently on external failure unless forceLocal is true and marks notebooklm as bridge-only', async () => {
+    installMemoryStorage();
+    const notebookPreset = AI_PROVIDER_PRESETS.find((p) => p.id === 'notebooklm');
+    expect(notebookPreset?.isBridgeOnly).toBe(true);
+
+    updateProviderConfig('chatgpt', { apiKey: 'sk-bad', model: 'gpt-4o-mini' });
+    setActiveAiProvider('chatgpt');
+
+    globalThis.fetch = (async () => new Response('unauthorized', { status: 401 })) as typeof fetch;
+
+    const now = Date.now();
+    const sampleNodes: NodeData[] = [
+      {
+        id: 'n1',
+        title: 'Frontend Cache',
+        description: 'Uses Redis and IndexedDB caching',
+        color: '#38BDF8',
+        tags: ['cache'],
+        position2D: { x: 0, y: 0 },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'n2',
+        title: 'API Cache',
+        description: 'Response caching layer',
+        color: '#22C55E',
+        tags: ['cache'],
+        position2D: { x: 250, y: 0 },
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+
+    await expect(generateGraphFromText('Topic A. Topic B.', { locale: 'en' })).rejects.toBeInstanceOf(
+      AiProviderError,
+    );
+    await expect(
+      expandNodeIdeas(sampleNodes[0], sampleNodes, 'brainstorm', 'en'),
+    ).rejects.toBeInstanceOf(AiProviderError);
+    await expect(discoverHiddenRelations(sampleNodes, [], 'en')).rejects.toBeInstanceOf(
+      AiProviderError,
+    );
+    await expect(askGraphQuestion('How does caching work?', sampleNodes, [], 'en')).rejects.toBeInstanceOf(
+      AiProviderError,
+    );
+
+    // Explicit forceLocal fallback succeeds without calling fetch
+    const localGen = await generateGraphFromText('Topic A. Topic B.', {
+      locale: 'en',
+      forceLocal: true,
+    });
+    expect(localGen.nodes.length).toBeGreaterThanOrEqual(2);
+
+    const localIdeas = await expandNodeIdeas(sampleNodes[0], sampleNodes, 'brainstorm', 'en', {
+      forceLocal: true,
+    });
+    expect(localIdeas).toHaveLength(4);
+
+    const localRels = await discoverHiddenRelations(sampleNodes, [], 'en', { forceLocal: true });
+    expect(localRels.length).toBeGreaterThanOrEqual(1);
+
+    const localQa = await askGraphQuestion('How does caching work?', sampleNodes, [], 'en', [], {
+      forceLocal: true,
+    });
+    expect(localQa.citedNodeIds).toContain('n1');
   });
 });

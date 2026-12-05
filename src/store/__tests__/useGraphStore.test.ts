@@ -265,4 +265,129 @@ describe('useGraphStore (IndexedDB local-first integration)', () => {
     store.revealAllStudyNodes();
     expect(useGraphStore.getState().revealedStudyNodeIds).toHaveLength(2);
   });
+
+  it('preserves linkedBoardId, opens Universe 3D, positions TB/BALANCED children, and keeps presentation/study mutually exclusive', async () => {
+    const { useSettingsStore } = await import('../useSettingsStore');
+    const store = useGraphStore.getState();
+
+    // linkedBoardId preserved in addNode
+    const portal = store.addNode({ x: 50, y: 50 }, { title: 'Portal', linkedBoardId: 'board-target' });
+    expect(portal.linkedBoardId).toBe('board-target');
+
+    // openUniverse3D updates viewMode and canvas3dScope atomically
+    store.openUniverse3D();
+    expect(useGraphStore.getState().viewMode).toBe('3d');
+    expect(useGraphStore.getState().canvas3dScope).toBe('universe');
+    store.setCanvas3dScope('board');
+    expect(useGraphStore.getState().canvas3dScope).toBe('board');
+    store.setViewMode('2d');
+    expect(useGraphStore.getState().viewMode).toBe('2d');
+
+    // TB child placement (below parent)
+    useSettingsStore.setState({ preferredLayoutDirection: 'TB' });
+    const tbRoot = store.addNode({ x: 300, y: 100 }, { title: 'TB Root' });
+    const tbChild = store.addChildNode(tbRoot.id)!;
+    expect(tbChild.position2D.y).toBeGreaterThan(tbRoot.position2D.y);
+
+    // BALANCED child placement (first child right, second child left)
+    useSettingsStore.setState({ preferredLayoutDirection: 'BALANCED' });
+    const balRoot = store.addNode({ x: 600, y: 300 }, { title: 'Balanced Root' });
+    const c1 = store.addChildNode(balRoot.id)!;
+    const c2 = store.addChildNode(balRoot.id)!;
+    expect(c1.position2D.x).toBeGreaterThan(balRoot.position2D.x);
+    expect(c2.position2D.x).toBeLessThan(balRoot.position2D.x);
+
+    // Reset preferredLayoutDirection back to LR
+    useSettingsStore.setState({ preferredLayoutDirection: 'LR' });
+
+    // Study & Presentation mutual exclusion + cleanup when deleting presented node
+    store.toggleStudyMode();
+    expect(useGraphStore.getState().studyMode).toBe(true);
+    store.startPresentation(portal.id);
+    expect(useGraphStore.getState().presentationMode).toBe(true);
+    expect(useGraphStore.getState().studyMode).toBe(false);
+
+    store.toggleStudyMode();
+    expect(useGraphStore.getState().studyMode).toBe(true);
+    expect(useGraphStore.getState().presentationMode).toBe(false);
+
+    // Delete all presented nodes stops presentation cleanly
+    store.startPresentation();
+    expect(useGraphStore.getState().presentationMode).toBe(true);
+    const allIds = useGraphStore.getState().nodes.map((n) => n.id);
+    store.deleteNodes(allIds);
+    expect(useGraphStore.getState().presentationMode).toBe(false);
+    expect(useGraphStore.getState().presentationOrder).toHaveLength(0);
+  });
+
+  it('assigns rainbow colors to root branches, turns Enter on root into child, supports reparentNode with cycle guard, and batches bulk undo', async () => {
+    const { useSettingsStore } = await import('../useSettingsStore');
+    useSettingsStore.setState({ preferredLayoutDirection: 'BALANCED' });
+
+    const store = useGraphStore.getState();
+    const root = store.addNode({ x: 600, y: 300 }, { title: 'Central Topic', color: '#22C55E' });
+
+    // Level-1 children from root rotate distinct colors; Level-2 inherits parent branch color
+    const b1 = store.addChildNode(root.id)!;
+    const b2 = store.addChildNode(root.id)!;
+    expect(b1.color).not.toBe(root.color);
+    expect(b2.color).not.toBe(root.color);
+    expect(b2.color).not.toBe(b1.color);
+
+    const leaf = store.addChildNode(b1.id)!;
+    expect(leaf.color).toBe(b1.color);
+
+    // addSiblingNode on active Root creates a new child branch instead of an orphan node
+    const countBeforeRootSibling = useGraphStore.getState().nodes.length;
+    const b3 = store.addSiblingNode(root.id)!;
+    expect(useGraphStore.getState().nodes).toHaveLength(countBeforeRootSibling + 1);
+    expect(
+      useGraphStore
+        .getState()
+        .edges.some((e) => e.sourceId === root.id && e.targetId === b3.id && e.type === 'hierarchy'),
+    ).toBe(true);
+
+    // reparentNode blocks cycle (moving root under its descendant leaf)
+    expect(store.reparentNode(root.id, leaf.id)).toBe(false);
+
+    // reparentNode moves leaf under b2 cleanly and undoes in 1 step
+    expect(store.reparentNode(leaf.id, b2.id)).toBe(true);
+    expect(
+      useGraphStore
+        .getState()
+        .edges.some((e) => e.sourceId === b2.id && e.targetId === leaf.id && e.type === 'hierarchy'),
+    ).toBe(true);
+    expect(
+      useGraphStore
+        .getState()
+        .edges.some((e) => e.sourceId === b1.id && e.targetId === leaf.id && e.type === 'hierarchy'),
+    ).toBe(false);
+
+    store.undo();
+    expect(
+      useGraphStore
+        .getState()
+        .edges.some((e) => e.sourceId === b1.id && e.targetId === leaf.id && e.type === 'hierarchy'),
+    ).toBe(true);
+
+    // updateNodesBulk changes multiple nodes in 1 undo step
+    store.updateNodesBulk([b1.id, b2.id], { color: '#EC4899' });
+    expect(useGraphStore.getState().nodes.find((n) => n.id === b1.id)?.color).toBe('#EC4899');
+    expect(useGraphStore.getState().nodes.find((n) => n.id === b2.id)?.color).toBe('#EC4899');
+    store.undo();
+    expect(useGraphStore.getState().nodes.find((n) => n.id === b1.id)?.color).toBe(b1.color);
+
+    // addChildNodesBulk places children on left side when parent is on left of BALANCED root & undoes in 1 step
+    const leftBranch = b2.position2D.x < root.position2D.x ? b2 : b1;
+    const beforeBulkCount = useGraphStore.getState().nodes.length;
+    const bulkCreated = store.addChildNodesBulk(leftBranch.id, [
+      { title: 'Idea 1' },
+      { title: 'Idea 2' },
+    ]);
+    expect(bulkCreated).toHaveLength(2);
+    expect(bulkCreated.every((n) => n.position2D.x < leftBranch.position2D.x)).toBe(true);
+    expect(useGraphStore.getState().nodes).toHaveLength(beforeBulkCount + 2);
+    store.undo();
+    expect(useGraphStore.getState().nodes).toHaveLength(beforeBulkCount);
+  });
 });

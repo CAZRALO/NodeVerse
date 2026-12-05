@@ -40,13 +40,15 @@ export const wpsDriveProvider: CloudDriveAdapter = {
   id: 'wps_drive',
   fileName: CLOUD_SYNC_FILE_NAME,
 
-  getAuthorizationUrl: ({ clientId, redirectUri, state }) => {
+  getAuthorizationUrl: ({ clientId, redirectUri, state, codeChallenge }) => {
     const params = new URLSearchParams({
       app_id: clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
       scope: 'kso.file_readwrite.all',
       state,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
     });
     return `${WPS_AUTH_URL}?${params.toString()}`;
   },

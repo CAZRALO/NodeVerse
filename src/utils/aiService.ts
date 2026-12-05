@@ -42,10 +42,25 @@ export interface AiProviderPreset {
   defaultModel: string;
   suggestedModels: string[];
   requiresApiKey: boolean;
+  isBridgeOnly?: boolean;
   badgeColor: string;
   keyPlaceholder?: string;
   docsHintVi: string;
   docsHintEn: string;
+}
+
+export class AiProviderError extends Error {
+  provider: Exclude<AiProviderMode, 'openai'>;
+  originalMessage: string;
+
+  constructor(provider: Exclude<AiProviderMode, 'openai'>, originalMessage: string) {
+    const presetName =
+      AI_PROVIDER_PRESETS.find((p) => p.id === provider)?.name ?? provider;
+    super(`${presetName}: ${originalMessage}`);
+    this.name = 'AiProviderError';
+    this.provider = provider;
+    this.originalMessage = originalMessage;
+  }
 }
 
 export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
@@ -161,8 +176,8 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
     requiresApiKey: false,
     badgeColor: '#A855F7',
     keyPlaceholder: 'Optional bridge token',
-    docsHintVi: 'Kết nối local proxy endpoint hoặc dùng Prompt Bridge trao đổi context hai chiều.',
-    docsHintEn: 'Connect local proxy endpoint or use two-way Prompt Bridge.',
+    docsHintVi: 'Kết nối proxy tương thích OpenAI hoặc dùng cầu nối sao chép Prompt nhanh.',
+    docsHintEn: 'Connect an OpenAI-compatible proxy or use the Copy/Paste Prompt Bridge.',
   },
   {
     id: 'notebooklm',
@@ -173,22 +188,23 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
     defaultModel: 'notebooklm-bridge',
     suggestedModels: ['notebooklm-bridge'],
     requiresApiKey: false,
+    isBridgeOnly: true,
     badgeColor: '#22C55E',
-    docsHintVi: 'Xuất Source Pack cho NotebookLM & nhập Study Guide / Briefing / FAQ thành Mindmap.',
-    docsHintEn: 'Export Source Pack for NotebookLM & import Study Guide / FAQ into Mindmap.',
+    docsHintVi: 'Cầu nối Copy/Import: xuất Source Pack sang NotebookLM và dán Study Guide / Briefing / FAQ để dựng Mindmap.',
+    docsHintEn: 'Copy/Import Bridge: export Source Pack for NotebookLM and paste Study Guide / FAQ to build a Mindmap.',
   },
   {
     id: 'local',
-    name: 'Local Free',
-    vendor: 'Offline Engine',
+    name: 'NodeVerse AI',
+    vendor: 'Built-in',
     category: 'local',
     defaultBaseUrl: '',
-    defaultModel: 'heuristic-v2',
-    suggestedModels: ['heuristic-v2'],
+    defaultModel: 'standard',
+    suggestedModels: ['standard'],
     requiresApiKey: false,
     badgeColor: '#14B8A6',
-    docsHintVi: 'Chạy 100% offline trên trình duyệt, không cần API key.',
-    docsHintEn: 'Runs 100% offline in-browser with zero API key.',
+    docsHintVi: 'Trợ lý tích hợp sẵn, phản hồi tức thì mà không cần API key.',
+    docsHintEn: 'Built-in assistant — works immediately without an API key.',
   },
 ] as const;
 
@@ -668,7 +684,7 @@ export async function testProviderConnection(
     return {
       ok: true,
       latencyMs: Date.now() - start,
-      message: 'Local Heuristic Engine ready (offline).',
+      message: 'NodeVerse AI ready.',
     };
   }
 
@@ -985,6 +1001,7 @@ export async function generateGraphFromText(
     mode?: 'mindmap' | 'concept';
     boardId?: string;
     contextNodes?: NodeData[];
+    forceLocal?: boolean;
   },
 ): Promise<{ nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] }> {
   const clean = rawText.trim();
@@ -995,9 +1012,20 @@ export async function generateGraphFromText(
   }
 
   const cfg = loadAiConfig();
+  const providerId = normalizeProviderMode(cfg.provider);
+  const preset = getPresetForProvider(providerId);
   const boardId = options.boardId ?? DEFAULT_BOARD_ID;
 
-  if (normalizeProviderMode(cfg.provider) !== 'local') {
+  if (!options.forceLocal && providerId !== 'local') {
+    if (preset.isBridgeOnly) {
+      throw new AiProviderError(
+        providerId,
+        options.locale === 'vi'
+          ? 'Đây là cầu nối Copy/Import. Hãy dùng bảng NotebookLM Bridge hoặc chạy bằng Local AI.'
+          : 'This is a Copy/Import bridge connector. Use the NotebookLM Bridge or run with Local AI.',
+      );
+    }
+
     try {
       const ctxLines = (options.contextNodes ?? [])
         .slice(0, 15)
@@ -1116,8 +1144,17 @@ ${clean.slice(0, 8000)}`;
           })),
         };
       }
-    } catch {
-      // Fall back cleanly to local heuristic engine if API fails
+      throw new Error(
+        options.locale === 'vi'
+          ? 'Mô hình trả về dữ liệu rỗng hoặc không đúng cấu trúc.'
+          : 'Provider returned empty or invalid graph structure.',
+      );
+    } catch (err) {
+      if (err instanceof AiProviderError) throw err;
+      throw new AiProviderError(
+        providerId,
+        err instanceof Error ? err.message : 'Request failed',
+      );
     }
   }
 
@@ -1240,9 +1277,21 @@ export async function expandNodeIdeas(
   _allNodes: NodeData[],
   style: 'brainstorm' | 'questions' | 'critique',
   locale: 'vi' | 'en',
+  options?: { forceLocal?: boolean },
 ): Promise<ExpandedIdeaItem[]> {
   const cfg = loadAiConfig();
-  if (normalizeProviderMode(cfg.provider) !== 'local') {
+  const providerId = normalizeProviderMode(cfg.provider);
+  const preset = getPresetForProvider(providerId);
+
+  if (!options?.forceLocal && providerId !== 'local') {
+    if (preset.isBridgeOnly) {
+      throw new AiProviderError(
+        providerId,
+        locale === 'vi'
+          ? 'Đây là cầu nối Copy/Import. Hãy chuyển sang Local AI hoặc cấu hình provider khác.'
+          : 'This is a Copy/Import bridge connector. Switch to Local AI or another provider.',
+      );
+    }
     try {
       const prompt = `Generate 4 concise ${style} child sub-nodes for mindmap node "${node.title}" (notes: "${node.description ?? ''}") in ${locale === 'vi' ? 'Vietnamese' : 'English'}.
 Return JSON: { "ideas": [{ "title": "...", "description": "...", "tags": ["..."] }] }`;
@@ -1255,8 +1304,13 @@ Return JSON: { "ideas": [{ "title": "...", "description": "...", "tags": ["..."]
           tags: Array.isArray(item.tags) ? item.tags.slice(0, 3) : [],
         }));
       }
-    } catch {
-      // fallback to local templates
+      throw new Error(locale === 'vi' ? 'Không nhận được gợi ý hợp lệ.' : 'Empty ideas response.');
+    } catch (err) {
+      if (err instanceof AiProviderError) throw err;
+      throw new AiProviderError(
+        providerId,
+        err instanceof Error ? err.message : 'Request failed',
+      );
     }
   }
 
@@ -1321,6 +1375,7 @@ export async function discoverHiddenRelations(
   nodes: NodeData[],
   edges: EdgeData[],
   locale: 'vi' | 'en',
+  options?: { forceLocal?: boolean },
 ): Promise<SuggestedRelation[]> {
   if (nodes.length < 2) return [];
   const existingPairs = new Set<string>();
@@ -1330,7 +1385,18 @@ export async function discoverHiddenRelations(
   }
 
   const cfg = loadAiConfig();
-  if (normalizeProviderMode(cfg.provider) !== 'local') {
+  const providerId = normalizeProviderMode(cfg.provider);
+  const preset = getPresetForProvider(providerId);
+
+  if (!options?.forceLocal && providerId !== 'local') {
+    if (preset.isBridgeOnly) {
+      throw new AiProviderError(
+        providerId,
+        locale === 'vi'
+          ? 'Đây là cầu nối Copy/Import. Hãy chạy bằng Local AI hoặc cấu hình provider khác.'
+          : 'This is a Copy/Import bridge connector. Run with Local AI or another provider.',
+      );
+    }
     try {
       const compactNodes = nodes.slice(0, 40).map((n) => ({
         id: n.id,
@@ -1353,10 +1419,15 @@ Return JSON: { "relations": [{ "sourceId": "...", "targetId": "...", "label": "s
             r.sourceId !== r.targetId &&
             !existingPairs.has(`${r.sourceId}->${r.targetId}`),
         );
-        if (filtered.length > 0) return filtered.slice(0, 6);
+        return filtered.slice(0, 6);
       }
-    } catch {
-      // fallback to local similarity scoring
+      throw new Error(locale === 'vi' ? 'Phản hồi JSON không hợp lệ.' : 'Invalid relations JSON.');
+    } catch (err) {
+      if (err instanceof AiProviderError) throw err;
+      throw new AiProviderError(
+        providerId,
+        err instanceof Error ? err.message : 'Request failed',
+      );
     }
   }
 
@@ -1434,6 +1505,12 @@ Return JSON: { "relations": [{ "sourceId": "...", "targetId": "...", "label": "s
 export interface GraphAnswerResult {
   answer: string;
   citedNodeIds: string[];
+  externalCitations?: Array<{
+    id: string;
+    title: string;
+    color: string;
+    boardId: string;
+  }>;
 }
 
 export async function askGraphQuestion(
@@ -1442,6 +1519,7 @@ export async function askGraphQuestion(
   edges: EdgeData[],
   locale: 'vi' | 'en',
   contextNodes: NodeData[] = [],
+  options?: { forceLocal?: boolean },
 ): Promise<GraphAnswerResult> {
   const combinedNodes = [...nodes, ...contextNodes];
   const qTokens = tokenize(question).filter((w) => !STOP_WORDS.has(w));
@@ -1462,9 +1540,33 @@ export async function askGraphQuestion(
     .map((s) => s.node);
 
   const activeNodeIds = new Set(nodes.map((n) => n.id));
+  const contextNodeById = new Map(contextNodes.map((n) => [n.id, n]));
+
+  const buildExternalCitations = (ids: string[]) =>
+    ids
+      .filter((id) => !activeNodeIds.has(id))
+      .map((id) => contextNodeById.get(id))
+      .filter((n): n is NodeData => Boolean(n && n.boardId))
+      .map((n) => ({
+        id: n.id,
+        title: n.title,
+        color: n.color,
+        boardId: n.boardId!,
+      }));
 
   const cfg = loadAiConfig();
-  if (normalizeProviderMode(cfg.provider) !== 'local' && topNodes.length > 0) {
+  const providerId = normalizeProviderMode(cfg.provider);
+  const preset = getPresetForProvider(providerId);
+
+  if (!options?.forceLocal && providerId !== 'local' && topNodes.length > 0) {
+    if (preset.isBridgeOnly) {
+      throw new AiProviderError(
+        providerId,
+        locale === 'vi'
+          ? 'Đây là cầu nối Copy/Import. Hãy chạy bằng Local AI hoặc cấu hình provider khác.'
+          : 'This is a Copy/Import bridge connector. Run with Local AI or another provider.',
+      );
+    }
     try {
       const context = topNodes.map((n) => ({
         id: n.id,
@@ -1485,15 +1587,22 @@ Return JSON: { "answer": "...", "citedNodeIds": ["id1", "id2"] }`;
       const raw = await callLlmJson(prompt, cfg);
       const parsed = extractJsonBlock<GraphAnswerResult>(raw);
       if (parsed.answer) {
+        const rawCited = Array.isArray(parsed.citedNodeIds)
+          ? parsed.citedNodeIds
+          : topNodes.map((n) => n.id);
         return {
           answer: parsed.answer,
-          citedNodeIds: Array.isArray(parsed.citedNodeIds)
-            ? parsed.citedNodeIds.filter((id) => activeNodeIds.has(id))
-            : topNodes.filter((n) => activeNodeIds.has(n.id)).map((n) => n.id),
+          citedNodeIds: rawCited.filter((id) => activeNodeIds.has(id)),
+          externalCitations: buildExternalCitations(rawCited),
         };
       }
-    } catch {
-      // fall back to local synthesis
+      throw new Error(locale === 'vi' ? 'Mô hình không trả về câu trả lời.' : 'Empty answer.');
+    } catch (err) {
+      if (err instanceof AiProviderError) throw err;
+      throw new AiProviderError(
+        providerId,
+        err instanceof Error ? err.message : 'Request failed',
+      );
     }
   }
 
@@ -1504,6 +1613,7 @@ Return JSON: { "answer": "...", "citedNodeIds": ["id1", "id2"] }`;
           ? 'Bảng hiện tại chưa có node nào để phân tích.'
           : 'The current board has no nodes to analyze.',
       citedNodeIds: [],
+      externalCitations: [],
     };
   }
 
@@ -1518,8 +1628,10 @@ Return JSON: { "answer": "...", "citedNodeIds": ["id1", "id2"] }`;
       ? `Tìm thấy ${topNodes.length} node liên quan nhất trong đồ thị:`
       : `Found ${topNodes.length} most relevant nodes in your graph:`;
 
+  const topIds = topNodes.map((n) => n.id);
   return {
     answer: `${intro}\n\n${lines.join('\n')}`,
-    citedNodeIds: topNodes.filter((n) => activeNodeIds.has(n.id)).map((n) => n.id),
+    citedNodeIds: topIds.filter((id) => activeNodeIds.has(id)),
+    externalCitations: buildExternalCitations(topIds),
   };
 }

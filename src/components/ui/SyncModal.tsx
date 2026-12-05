@@ -11,6 +11,8 @@ import {
   Copy,
   Database,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Link2,
   LogOut,
@@ -41,6 +43,25 @@ const ALL_PROVIDERS: readonly CloudProviderId[] = [
   'dropbox',
   'supabase',
 ] as const;
+
+const DRIVE_CONSOLE_LINKS: Record<DriveProviderId, { label: string; url: string }> = {
+  google_drive: {
+    label: 'Google Cloud Console',
+    url: 'https://console.cloud.google.com/apis/credentials',
+  },
+  onedrive: {
+    label: 'Azure Portal',
+    url: 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade',
+  },
+  dropbox: {
+    label: 'Dropbox App Console',
+    url: 'https://www.dropbox.com/developers/apps',
+  },
+  wps_drive: {
+    label: 'WPS Open Platform',
+    url: 'https://open.wps.cn/',
+  },
+};
 
 export function SyncModal({
   open,
@@ -96,6 +117,9 @@ export function SyncModal({
   const [wpsEndpoint, setWpsEndpoint] = useState('');
   const [showTokenPanel, setShowTokenPanel] = useState(false);
   const [copiedRedirect, setCopiedRedirect] = useState(false);
+  const [showToken, setShowToken] = useState(false);
+  const [showAnonKey, setShowAnonKey] = useState(false);
+  const [showAuthPassword, setShowAuthPassword] = useState(false);
 
   const [localMsg, setLocalMsg] = useState<string | null>(null);
   const [localErr, setLocalErr] = useState<string | null>(null);
@@ -110,6 +134,10 @@ export function SyncModal({
     setLocalErr(null);
     setLocalMsg(null);
     setTokenInput('');
+    setShowToken(false);
+  }, [activeProvider]);
+
+  useEffect(() => {
     if (activeProvider !== 'supabase') {
       const creds = drives[activeProvider];
       setClientIdInput(creds.clientId ?? '');
@@ -411,12 +439,23 @@ export function SyncModal({
               )}
 
               <div>
-                <label
-                  htmlFor={`drive-client-id-${id}`}
-                  className="mb-1 block text-xs text-[var(--nv-text-muted)]"
-                >
-                  {t.syncModal.driveClientIdLabel}
-                </label>
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor={`drive-client-id-${id}`}
+                    className="block text-xs text-[var(--nv-text-muted)]"
+                  >
+                    {t.syncModal.driveClientIdLabel}
+                  </label>
+                  <a
+                    href={DRIVE_CONSOLE_LINKS[id].url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--nv-accent)] hover:underline"
+                  >
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    {DRIVE_CONSOLE_LINKS[id].label}
+                  </a>
+                </div>
                 <input
                   id={`drive-client-id-${id}`}
                   type="text"
@@ -426,6 +465,14 @@ export function SyncModal({
                   className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
                 />
               </div>
+
+              {id === 'google_drive' && (
+                <p className="rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
+                  {locale === 'vi'
+                    ? 'Lưu ý: Phiên kết nối Google Drive có hiệu lực khoảng 1 giờ; khi hết hạn bạn chỉ cần nhấn kết nối lại.'
+                    : 'Note: Google Drive sessions remain active for about 1 hour; simply reconnect when prompted.'}
+                </p>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-[11px]">
                 <div className="min-w-0 flex-1">
@@ -488,15 +535,37 @@ export function SyncModal({
                   onSubmit={(e) => void handleTokenConnect(e, id)}
                   className="space-y-2.5 border-t border-[var(--nv-border)] p-4"
                 >
-                  <input
-                    type="password"
-                    required
-                    value={tokenInput}
-                    onChange={(e) => setTokenInput(e.target.value)}
-                    placeholder={t.syncModal.driveTokenPlaceholder}
-                    aria-label={t.syncModal.driveTokenPlaceholder}
-                    className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showToken ? 'text' : 'password'}
+                      required
+                      value={tokenInput}
+                      onChange={(e) => setTokenInput(e.target.value)}
+                      placeholder={t.syncModal.driveTokenPlaceholder}
+                      aria-label={t.syncModal.driveTokenPlaceholder}
+                      className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] py-2 pl-3 pr-9 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowToken((v) => !v)}
+                      aria-label={
+                        showToken
+                          ? locale === 'vi'
+                            ? 'Ẩn Access Token'
+                            : 'Hide Access Token'
+                          : locale === 'vi'
+                            ? 'Hiện Access Token'
+                            : 'Show Access Token'
+                      }
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+                    >
+                      {showToken ? (
+                        <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                   <button
                     type="submit"
                     disabled={status.syncState === 'syncing' || !isOnline}
@@ -629,14 +698,36 @@ export function SyncModal({
             <label htmlFor="sb-key" className="mb-1 block text-xs text-[var(--nv-text-muted)]">
               {t.syncModal.keyLabel}
             </label>
-            <input
-              id="sb-key"
-              type="password"
-              value={anonKey}
-              placeholder="eyJhbGciOi..."
-              onChange={(e) => setAnonKey(e.target.value)}
-              className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
-            />
+            <div className="relative">
+              <input
+                id="sb-key"
+                type={showAnonKey ? 'text' : 'password'}
+                value={anonKey}
+                placeholder="eyJhbGciOi..."
+                onChange={(e) => setAnonKey(e.target.value)}
+                className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] py-2 pl-3 pr-9 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAnonKey((v) => !v)}
+                aria-label={
+                  showAnonKey
+                    ? locale === 'vi'
+                      ? 'Ẩn Supabase Anon Key'
+                      : 'Hide Supabase Anon Key'
+                    : locale === 'vi'
+                      ? 'Hiện Supabase Anon Key'
+                      : 'Show Supabase Anon Key'
+                }
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+              >
+                {showAnonKey ? (
+                  <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] text-[var(--nv-text-muted)]">
@@ -828,16 +919,38 @@ export function SyncModal({
                 aria-label={t.syncModal.emailPlaceholder}
                 className="rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
               />
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={t.syncModal.passwordPlaceholder}
-                aria-label={t.syncModal.passwordPlaceholder}
-                className="rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
-              />
+              <div className="relative">
+                <input
+                  type={showAuthPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={t.syncModal.passwordPlaceholder}
+                  aria-label={t.syncModal.passwordPlaceholder}
+                  className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] py-2 pl-3 pr-9 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAuthPassword((v) => !v)}
+                  aria-label={
+                    showAuthPassword
+                      ? locale === 'vi'
+                        ? 'Ẩn mật khẩu'
+                        : 'Hide password'
+                      : locale === 'vi'
+                        ? 'Hiện mật khẩu'
+                        : 'Show password'
+                  }
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+                >
+                  {showAuthPassword ? (
+                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
 
             <button
@@ -857,7 +970,7 @@ export function SyncModal({
       open={open}
       onClose={onClose}
       title={t.syncModal.cloudTitle}
-      maxWidthClass="max-w-2xl"
+      maxWidthClass="nv-modal-lg"
     >
       <div className="space-y-4">
         {/* Global Connected Summary Bar */}

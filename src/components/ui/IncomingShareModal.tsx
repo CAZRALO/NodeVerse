@@ -66,44 +66,57 @@ export function IncomingShareModal(): React.ReactElement | null {
             {t.incomingShare.cancel}
           </button>
 
-          <button
-            type="button"
-            onClick={() => void acceptIncomingShare('merge', '2d')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs font-semibold text-[var(--nv-text)] hover:bg-[var(--nv-hover)]"
-          >
-            <GitMerge className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
-            {t.incomingShare.mergeCurrent}
-          </button>
+          {incomingShare.permission === 'view' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void acceptIncomingShare('new-board', '2d')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs font-semibold text-[var(--nv-text)] hover:bg-[var(--nv-hover)]"
+              >
+                <PlusSquare className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+                {isVi ? 'Lưu bản sao (Bảng mới)' : 'Save Copy as New Board'}
+              </button>
 
-          {incomingShare.permission === 'view' && (
-            <button
-              type="button"
-              onClick={() => viewIncomingShareReadOnly('2d')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-500 hover:bg-amber-500/25"
-            >
-              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-              {isVi ? 'Chế độ Chỉ xem' : 'View Read-Only'}
-            </button>
+              <button
+                type="button"
+                onClick={() => viewIncomingShareReadOnly('2d')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-600"
+              >
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                {isVi ? 'Xem ngay (Chỉ xem)' : 'Open Read-Only'}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => void acceptIncomingShare('merge', '2d')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs font-semibold text-[var(--nv-text)] hover:bg-[var(--nv-hover)]"
+              >
+                <GitMerge className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
+                {t.incomingShare.mergeCurrent}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void acceptIncomingShare('new-board', '3d')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-600"
+              >
+                <Box className="h-3.5 w-3.5" aria-hidden="true" />
+                {isVi ? 'Mở bảng mới (3D)' : 'New Board (3D)'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void acceptIncomingShare('new-board', '2d')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-600"
+              >
+                <PlusSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                <Network className="sr-only" aria-hidden="true" />
+                {isVi ? 'Mở thành Bảng mới' : 'Open as New Board'}
+              </button>
+            </>
           )}
-
-          <button
-            type="button"
-            onClick={() => void acceptIncomingShare('new-board', '3d')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-600"
-          >
-            <Box className="h-3.5 w-3.5" aria-hidden="true" />
-            {isVi ? 'Mở bảng mới (3D)' : 'New Board (3D)'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void acceptIncomingShare('new-board', '2d')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-600"
-          >
-            <PlusSquare className="h-3.5 w-3.5" aria-hidden="true" />
-            <Network className="sr-only" aria-hidden="true" />
-            {isVi ? 'Mở thành Bảng mới' : 'Open as New Board'}
-          </button>
         </div>
       </div>
     </NativeModal>

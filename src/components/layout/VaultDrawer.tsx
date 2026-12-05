@@ -50,6 +50,7 @@ export function VaultDrawer({
   const createBoard = useGraphStore((s) => s.createBoard);
   const setViewMode = useGraphStore((s) => s.setViewMode);
   const setActiveTagFilter = useGraphStore((s) => s.setActiveTagFilter);
+  const openUniverse3D = useGraphStore((s) => s.openUniverse3D);
 
   const [tab, setTab] = useState<VaultTab>('outline');
   const [filterQuery, setFilterQuery] = useState('');
@@ -382,8 +383,7 @@ export function VaultDrawer({
             <button
               type="button"
               onClick={() => {
-                setViewMode('3d');
-                window.dispatchEvent(new CustomEvent('nv-open-universe-3d'));
+                openUniverse3D();
                 if (!isDesktop) onCloseMobile?.();
               }}
               className="mt-2 flex w-full items-center gap-2 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-muted)]/60 px-2.5 py-2 text-left text-xs font-semibold text-[var(--nv-text)] transition hover:border-[var(--nv-accent)] hover:text-[var(--nv-accent)]"

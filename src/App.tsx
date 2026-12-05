@@ -121,6 +121,22 @@ export function App(): React.ReactElement {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (
+          document.querySelector('dialog[open]') ||
+          document.querySelector('[data-command-palette="open"]')
+        ) {
+          return;
+        }
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+          return;
+        }
+        e.preventDefault();
+        setHelpOpen((v) => !v);
       }
     };
     const onOpenAiEvt = (e: Event) => {
@@ -263,7 +279,6 @@ export function App(): React.ReactElement {
             <AuthModal
               open={authOpen}
               onClose={() => setAuthOpen(false)}
-              onOpenSync={() => setSyncOpen(true)}
             />
           )}
           {shareOpen && (
@@ -293,6 +308,7 @@ export function App(): React.ReactElement {
               onOpenExport={() => setExportOpen(true)}
               onOpenShare={() => setShareOpen(true)}
               onOpenSync={() => setSyncOpen(true)}
+              onOpenHelp={() => setHelpOpen(true)}
             />
           )}
         </Suspense>

@@ -1,10 +1,11 @@
-import React, { useRef } from 'react';
+import React, { useCallback, useRef } from 'react';
+import { useReactFlow } from '@xyflow/react';
 import {
-  AlignHorizontalSpaceAround,
   FolderPlus,
   GitFork,
   Lasso,
   Maximize2,
+  Network,
   Plus,
   SlidersHorizontal,
   Undo2,
@@ -12,6 +13,8 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
+import { useSettingsStore } from '../../store/useSettingsStore';
+import type { LayoutDirection } from '../../types/graph';
 import { useAddNodeAtCenter } from '../../utils/useAddNodeAtCenter';
 import { useToolbarRoving } from '../../utils/useToolbarRoving';
 
@@ -21,14 +24,19 @@ export function TabletFloatingBar({
   onOpenAi?: () => void;
 } = {}): React.ReactElement {
   const t = useI18n();
+  const isVi = useSettingsStore((s) => s.locale) === 'vi';
+  const preferredLayoutDirection = useSettingsStore((s) => s.preferredLayoutDirection);
   const toolbarRef = useRef<HTMLDivElement>(null);
   useToolbarRoving(toolbarRef);
+  const { getNodes } = useReactFlow();
 
   const viewMode = useGraphStore((s) => s.viewMode);
   const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
   const lassoMode = useGraphStore((s) => s.lassoMode);
   const inspectorOpen = useGraphStore((s) => s.inspectorOpen);
-  const canUndo = useGraphStore((s) => s.past.length > 0);
+  const presentationMode = useGraphStore((s) => s.presentationMode);
+  const readOnlyPreview = useGraphStore((s) => s.readOnlyPreview);
+  const canUndo = useGraphStore((s) => s.past.length > 0 && !s.readOnlyPreview);
 
   const addChildNode = useGraphStore((s) => s.addChildNode);
   const setLassoMode = useGraphStore((s) => s.setLassoMode);
@@ -39,9 +47,29 @@ export function TabletFloatingBar({
   const undo = useGraphStore((s) => s.undo);
   const handleAddNode = useAddNodeAtCenter();
 
-  const canAddChild = selectedNodeIds.length === 1;
-  const canGroup = selectedNodeIds.length >= 2;
+  const isReadOnly = Boolean(readOnlyPreview);
+  const canAddChild = selectedNodeIds.length === 1 && !isReadOnly;
+  const canGroup = selectedNodeIds.length >= 2 && !isReadOnly;
   const is2D = viewMode === '2d';
+  const canLayout = is2D && !isReadOnly;
+
+  const handleTabletCycleLayout = useCallback(() => {
+    if (!canLayout) return;
+    const order: LayoutDirection[] = ['BALANCED', 'LR', 'TB'];
+    const idx = order.indexOf(preferredLayoutDirection);
+    const nextDir = order[(idx + 1) % order.length] ?? 'BALANCED';
+    const measuredMap = new Map<string, { width: number; height: number }>();
+    for (const fn of getNodes()) {
+      const w = fn.measured?.width;
+      const h = fn.measured?.height;
+      if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
+        measuredMap.set(fn.id, { width: w, height: h });
+      }
+    }
+    applyAutoLayout(nextDir, measuredMap.size > 0 ? measuredMap : undefined);
+  }, [canLayout, preferredLayoutDirection, getNodes, applyAutoLayout]);
+
+  if (presentationMode) return <></>;
 
   return (
     <div className="pointer-events-none fixed bottom-5 left-1/2 z-30 hidden -translate-x-1/2 md:flex lg:hidden">
@@ -55,7 +83,10 @@ export function TabletFloatingBar({
         <div role="group" aria-label={t.toolbar.groupQuickActions} className="flex items-center gap-1">
           <button
             type="button"
-            onClick={handleAddNode}
+            aria-disabled={isReadOnly}
+            onClick={() => {
+              if (!isReadOnly) handleAddNode();
+            }}
             title={t.toolbar.addNode}
             aria-label={t.toolbar.addNode}
             className="toolbar-btn-hover flex h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-[var(--nv-emerald)]"
@@ -113,12 +144,13 @@ export function TabletFloatingBar({
         <div role="group" aria-label={t.toolbar.groupLayoutDetails} className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => applyAutoLayout('LR')}
-            title={t.toolbar.layoutLrTooltip}
-            aria-label={t.toolbar.layoutLr}
+            aria-disabled={!canLayout}
+            onClick={handleTabletCycleLayout}
+            title={isVi ? 'Dàn Mindmap (Cân đối / Ngang / Dọc)' : 'Cycle Layout (Balanced / LR / TB)'}
+            aria-label={isVi ? 'Tự động dàn Mindmap' : 'Auto-Layout Mindmap'}
             className="toolbar-btn-hover flex h-11 w-11 items-center justify-center rounded-xl text-[var(--nv-text)]"
           >
-            <AlignHorizontalSpaceAround className="h-4.5 w-4.5" aria-hidden="true" />
+            <Network className="h-4.5 w-4.5" aria-hidden="true" />
           </button>
 
           <button

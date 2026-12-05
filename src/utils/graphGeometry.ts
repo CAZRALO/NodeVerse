@@ -1,4 +1,4 @@
-import type { BoardData, EdgeData, NodeData } from '../types/graph';
+import type { BoardData, EdgeData, LayoutDirection, NodeData } from '../types/graph';
 
 export type HandleSide = 'top' | 'right' | 'bottom' | 'left';
 
@@ -45,14 +45,31 @@ export function pointInPolygon(
 
 /**
  * Picks optimal source and target handles based on relative 2D positions so
- * both LR and TB layouts as well as backward/vertical cross-links connect cleanly.
+ * both LR/BALANCED and TB layouts as well as backward/vertical cross-links connect cleanly.
  */
 export function computeSmartHandles(
   sourcePos: { x: number; y: number },
   targetPos: { x: number; y: number },
+  options?: { edgeType?: EdgeData['type']; layoutDirection?: LayoutDirection },
 ): { sourceHandle: HandleSide; targetHandle: HandleSide } {
   const dx = targetPos.x - sourcePos.x;
   const dy = targetPos.y - sourcePos.y;
+
+  if (options?.edgeType === 'hierarchy') {
+    if (options.layoutDirection === 'TB' && Math.abs(dy) >= 40) {
+      return dy >= 0
+        ? { sourceHandle: 'bottom', targetHandle: 'top' }
+        : { sourceHandle: 'top', targetHandle: 'bottom' };
+    }
+    if (
+      (options.layoutDirection === 'LR' || options.layoutDirection === 'BALANCED') &&
+      Math.abs(dx) >= 60
+    ) {
+      return dx >= 0
+        ? { sourceHandle: 'right', targetHandle: 'left' }
+        : { sourceHandle: 'left', targetHandle: 'right' };
+    }
+  }
 
   if (Math.abs(dx) >= Math.abs(dy)) {
     return dx >= 0
@@ -63,6 +80,128 @@ export function computeSmartHandles(
   return dy >= 0
     ? { sourceHandle: 'bottom', targetHandle: 'top' }
     : { sourceHandle: 'top', targetHandle: 'bottom' };
+}
+
+export type TreeArrowKey = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
+
+/**
+ * Resolves the next node to select when navigating a 2D mindmap with keyboard arrow keys.
+ * Prefers semantic tree relationships (parent / children / siblings) and falls back
+ * to nearest spatial neighbor inside the requested directional cone.
+ */
+export function findNextTreeNavigationNode(
+  currentId: string,
+  key: TreeArrowKey,
+  nodes: Array<Pick<NodeData, 'id' | 'position2D'>>,
+  edges: Array<Pick<EdgeData, 'sourceId' | 'targetId' | 'type'>>,
+): string | null {
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const current = nodeMap.get(currentId);
+  if (!current || nodes.length < 2) return null;
+
+  const dirVec: Record<TreeArrowKey, { x: number; y: number }> = {
+    ArrowRight: { x: 1, y: 0 },
+    ArrowLeft: { x: -1, y: 0 },
+    ArrowDown: { x: 0, y: 1 },
+    ArrowUp: { x: 0, y: -1 },
+  };
+  const req = dirVec[key];
+  const isHorizKey = key === 'ArrowLeft' || key === 'ArrowRight';
+
+  const parentEdge = edges.find((e) => e.targetId === currentId && e.type === 'hierarchy');
+  const parent = parentEdge ? nodeMap.get(parentEdge.sourceId) : undefined;
+
+  const children = edges
+    .filter((e) => e.sourceId === currentId && e.type === 'hierarchy')
+    .map((e) => nodeMap.get(e.targetId))
+    .filter((n): n is Pick<NodeData, 'id' | 'position2D'> => Boolean(n));
+
+  // 1. Move toward parent if pressing toward parent's dominant axis
+  if (parent) {
+    const pdx = parent.position2D.x - current.position2D.x;
+    const pdy = parent.position2D.y - current.position2D.y;
+    const parentIsHoriz = Math.abs(pdx) >= Math.abs(pdy);
+    if (parentIsHoriz === isHorizKey && pdx * req.x + pdy * req.y > 12) {
+      return parent.id;
+    }
+  }
+
+  // 2. Move into children along the pressed direction
+  if (children.length > 0) {
+    const matchingChildren = children.filter((c) => {
+      const cdx = c.position2D.x - current.position2D.x;
+      const cdy = c.position2D.y - current.position2D.y;
+      const childIsHoriz = Math.abs(cdx) >= Math.abs(cdy);
+      return childIsHoriz === isHorizKey && cdx * req.x + cdy * req.y > 12;
+    });
+    if (matchingChildren.length > 0) {
+      matchingChildren.sort((a, b) => {
+        const da = isHorizKey
+          ? Math.abs(a.position2D.y - current.position2D.y)
+          : Math.abs(a.position2D.x - current.position2D.x);
+        const db = isHorizKey
+          ? Math.abs(b.position2D.y - current.position2D.y)
+          : Math.abs(b.position2D.x - current.position2D.x);
+        return da - db;
+      });
+      return matchingChildren[0].id;
+    }
+  }
+
+  // 3. Move between siblings along the perpendicular axis
+  if (parent) {
+    const pdx = current.position2D.x - parent.position2D.x;
+    const pdy = current.position2D.y - parent.position2D.y;
+    const treeIsHoriz = Math.abs(pdx) >= Math.abs(pdy);
+
+    if (treeIsHoriz !== isHorizKey) {
+      const siblings = edges
+        .filter((e) => e.sourceId === parent.id && e.type === 'hierarchy')
+        .map((e) => nodeMap.get(e.targetId))
+        .filter((n): n is Pick<NodeData, 'id' | 'position2D'> => Boolean(n))
+        .filter((n) => {
+          // For balanced roots, keep sibling stepping on the same side of parent
+          if (!treeIsHoriz) return true;
+          const nSide = n.position2D.x >= parent.position2D.x;
+          const curSide = current.position2D.x >= parent.position2D.x;
+          return nSide === curSide;
+        })
+        .sort((a, b) =>
+          treeIsHoriz
+            ? a.position2D.y - b.position2D.y || a.position2D.x - b.position2D.x
+            : a.position2D.x - b.position2D.x || a.position2D.y - b.position2D.y,
+        );
+
+      const idx = siblings.findIndex((s) => s.id === currentId);
+      if (idx !== -1) {
+        const step = (isHorizKey ? req.x : req.y) > 0 ? 1 : -1;
+        const next = siblings[idx + step];
+        if (next) return next.id;
+      }
+    }
+  }
+
+  // 4. Spatial directional cone fallback (handles root, disconnected nodes, cross-branch jumps)
+  let bestId: string | null = null;
+  let bestScore = Infinity;
+
+  for (const candidate of nodes) {
+    if (candidate.id === currentId) continue;
+    const dx = candidate.position2D.x - current.position2D.x;
+    const dy = candidate.position2D.y - current.position2D.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1) continue;
+    const dot = (dx * req.x + dy * req.y) / dist;
+    if (dot < 0.35) continue;
+    const perp = isHorizKey ? Math.abs(dy) : Math.abs(dx);
+    const score = dist + perp * 0.75 + (1 - dot) * 140;
+    if (score < bestScore) {
+      bestScore = score;
+      bestId = candidate.id;
+    }
+  }
+
+  return bestId;
 }
 
 /**

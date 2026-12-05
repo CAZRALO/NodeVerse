@@ -7,6 +7,7 @@ import {
   parseAndValidateGraphJson,
   parseMarkdownOutlineToGraph,
 } from '../exportImport';
+import { parseMermaidToGraph } from '../mindmapConnectors';
 import { MAX_IMPORT_BYTES } from '../validation';
 
 describe('exportImport utilities', () => {
@@ -187,5 +188,129 @@ describe('exportImport utilities', () => {
       expect(mdParsed.payload.nodes.some((n) => n.status === 'done')).toBe(true);
       expect(mdParsed.payload.edges.some((e) => e.type === 'relation')).toBe(true);
     }
+  });
+
+  it('supports Vietnamese Unicode tags, in-progress [-], relation labels without polluting description, emoji [[wikilinks]], fenced Mermaid, and upgraded SVG', () => {
+    const now = Date.now();
+    const nodes = [
+      {
+        id: 'n1',
+        title: 'Hệ thống lõi',
+        color: '#38BDF8',
+        tags: ['tiếng_việt', 'kiến_thức'],
+        status: 'in-progress' as const,
+        groupId: null,
+        position2D: { x: 0, y: 0 },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'n2',
+        title: '🚀 Đích đến',
+        description: 'Child note',
+        color: '#22C55E',
+        tags: ['ý-tưởng'],
+        groupId: null,
+        collapsed: true,
+        position2D: { x: 300, y: 0 },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'n3',
+        title: 'Ẩn theo nhánh thu gọn',
+        color: '#A855F7',
+        tags: [],
+        groupId: null,
+        position2D: { x: 600, y: 0 },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'n4',
+        title: 'Trong nhóm thu gọn',
+        color: '#F59E0B',
+        tags: [],
+        groupId: 'g-collapsed',
+        position2D: { x: 300, y: 200 },
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+    const edges = [
+      {
+        id: 'e-rel',
+        sourceId: 'n1',
+        targetId: 'n2',
+        label: 'kết nối',
+        type: 'relation' as const,
+        direction: 'forward' as const,
+        updatedAt: now,
+      },
+      {
+        id: 'e-sub',
+        sourceId: 'n2',
+        targetId: 'n3',
+        type: 'hierarchy' as const,
+        direction: 'forward' as const,
+        updatedAt: now,
+      },
+    ];
+    const groups = [
+      {
+        id: 'g-collapsed',
+        name: 'Nhóm đóng',
+        color: '#F59E0B',
+        collapsed: true,
+        position2D: { x: 280, y: 180 },
+        dimensions2D: { width: 400, height: 300 },
+        updatedAt: now,
+      },
+    ];
+
+    const md = buildExportMarkdown(nodes, edges, groups, 'VN Board');
+    expect(md).toContain('[-] Hệ thống lõi #tiếng_việt #kiến_thức');
+    expect(md).toContain('→ kết nối: [[🚀 Đích đến]]');
+
+    const mdParsed = parseMarkdownOutlineToGraph(md);
+    expect(mdParsed.ok).toBe(true);
+    if (mdParsed.ok) {
+      const coreNode = mdParsed.payload.nodes.find((n) => n.title === 'Hệ thống lõi');
+      expect(coreNode?.status).toBe('in-progress');
+      expect(coreNode?.tags).toEqual(['tiếng_việt', 'kiến_thức']);
+      expect(coreNode?.description).not.toContain('→');
+
+      const ideaNode = mdParsed.payload.nodes.find((n) => n.title.includes('Đích đến'));
+      expect(ideaNode?.tags).toContain('ý-tưởng');
+
+      const relEdge = mdParsed.payload.edges.find(
+        (e) => e.type === 'relation' && e.label === 'kết nối',
+      );
+      expect(relEdge).toBeDefined();
+    }
+
+    // Emoji-stripped [[Wikilink]] resolution
+    const emojiLinkParsed = parseMarkdownOutlineToGraph(
+      '# Root\n## 🚀 Đích đến\n## Nguồn\n  > Tham chiếu [[Đích đến]]',
+    );
+    expect(emojiLinkParsed.ok).toBe(true);
+    if (emojiLinkParsed.ok) {
+      expect(emojiLinkParsed.payload.edges.some((e) => e.type === 'relation')).toBe(true);
+    }
+
+    // Fenced Mermaid
+    const fencedMmd = parseMermaidToGraph('```mermaid\nmindmap\n  Root\n    Branch A\n```');
+    expect(fencedMmd.ok).toBe(true);
+    if (fencedMmd.ok) {
+      expect(fencedMmd.payload.nodes).toHaveLength(2);
+    }
+
+    // Upgraded SVG: arrowheads, collapsed subtree hiding, collapsed group compaction
+    const svg = buildExportSvg(nodes, edges, groups, { theme: 'dark' });
+    expect(svg).toContain('<marker id="nv-arrow-end-');
+    expect(svg).toContain('marker-end="url(#nv-arrow-end-');
+    expect(svg).not.toContain('Ẩn theo nhánh thu gọn');
+    expect(svg).not.toContain('Trong nhóm thu gọn');
+    expect(svg).toContain('Nhóm đóng (1)');
   });
 });

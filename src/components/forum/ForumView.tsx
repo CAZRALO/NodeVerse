@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   CopyPlus,
@@ -9,13 +9,14 @@ import {
   PlusCircle,
   Search,
   Send,
-  ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { DEFAULT_ADMIN_ID } from '../../db/authService';
 import { useI18n } from '../../i18n/translations';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useCommunityStore, type ForumSortMode } from '../../store/useCommunityStore';
 import { useGraphStore } from '../../store/useGraphStore';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import {
   canDeleteForumComment,
   canDeleteForumPost,
@@ -24,6 +25,18 @@ import {
 } from '../../types/community';
 import { MiniGraphPreview } from '../ui/MiniGraphPreview';
 import { NativeModal } from '../ui/NativeModal';
+
+function formatShortDate(ts: number, locale: 'vi' | 'en'): string {
+  try {
+    return new Intl.DateTimeFormat(locale === 'vi' ? 'vi-VN' : 'en-US', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(ts);
+  } catch {
+    return '';
+  }
+}
 
 interface ForumViewProps {
   onOpenAuth: () => void;
@@ -39,16 +52,24 @@ const CATEGORIES: readonly ForumCategory[] = [
   'personal',
 ] as const;
 
+function isOfficialAuthor(authorId: string, authorHandle: string): boolean {
+  return authorId === DEFAULT_ADMIN_ID || authorHandle === 'admin';
+}
+
 export function ForumView({
   onOpenAuth,
   publishPromptTick = 0,
 }: ForumViewProps): React.ReactElement {
   const t = useI18n();
+  const locale = useSettingsStore((s) => s.locale);
+  const isVi = locale === 'vi';
   const user = useAuthStore((s) => s.user);
-  const role = useAuthStore((s) => s.role);
   const nodes = useGraphStore((s) => s.nodes);
   const edges = useGraphStore((s) => s.edges);
   const groups = useGraphStore((s) => s.groups);
+  const boards = useGraphStore((s) => s.boards);
+  const activeBoardId = useGraphStore((s) => s.activeBoardId);
+  const activeBoard = boards.find((b) => b.id === activeBoardId);
 
   const posts = useCommunityStore((s) => s.posts);
   const commentsByPost = useCommunityStore((s) => s.commentsByPost);
@@ -77,20 +98,27 @@ export function ForumView({
     useState<Exclude<ForumCategory, 'all'>>('tech');
   const [postTags, setPostTags] = useState('');
   const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
-  // Comment state
+  // Comment & delete confirmation state
   const [commentText, setCommentText] = useState('');
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
+  const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<string | null>(null);
+  const lastHandledTickRef = useRef(0);
 
   useEffect(() => {
-    if (publishPromptTick > 0) {
+    if (publishPromptTick > 0 && publishPromptTick !== lastHandledTickRef.current) {
+      lastHandledTickRef.current = publishPromptTick;
       if (user) {
-        setPostTitle(nodes[0]?.title || '');
+        setPostTitle(activeBoard?.name || nodes[0]?.title || '');
+        setPublishError(null);
         setPublishOpen(true);
       } else {
         onOpenAuth();
       }
     }
-  }, [publishPromptTick, user, nodes, onOpenAuth]);
+  }, [publishPromptTick, user, nodes, activeBoard?.name, onOpenAuth]);
 
   const activeDetailPost: ForumPost | null = useMemo(
     () => (detailPostId ? posts.find((p) => p.id === detailPostId) ?? null : null),
@@ -133,15 +161,25 @@ export function ForumView({
       onOpenAuth();
       return;
     }
-    setPostTitle(nodes[0]?.title || '');
+    setPostTitle(activeBoard?.name || nodes[0]?.title || '');
     setPostSummary('');
     setPostTags('');
+    setPublishError(null);
     setPublishOpen(true);
   };
 
   const handlePublishSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (nodes.length === 0) {
+      setPublishError(
+        isVi
+          ? 'Bảng hiện tại chưa có node nào để đăng lên diễn đàn.'
+          : 'Cannot publish an empty mindmap with 0 nodes.',
+      );
+      return;
+    }
+    setPublishError(null);
     setPublishing(true);
     try {
       const tags = postTags
@@ -150,7 +188,7 @@ export function ForumView({
         .filter(Boolean);
       await publishCurrentGraph(
         {
-          title: postTitle.trim() || nodes[0]?.title || 'Mindmap',
+          title: postTitle.trim() || activeBoard?.name || nodes[0]?.title || 'Mindmap',
           summary: postSummary.trim(),
           category: postCategory,
           tags,
@@ -158,6 +196,8 @@ export function ForumView({
         user,
       );
       setPublishOpen(false);
+    } catch (err) {
+      setPublishError(err instanceof Error ? err.message : 'Failed to publish');
     } finally {
       setPublishing(false);
     }
@@ -178,8 +218,13 @@ export function ForumView({
       return;
     }
     if (!activeDetailPost || !commentText.trim()) return;
-    await addComment(activeDetailPost.id, commentText, user);
-    setCommentText('');
+    setCommentError(null);
+    try {
+      await addComment(activeDetailPost.id, commentText, user);
+      setCommentText('');
+    } catch (err) {
+      setCommentError(err instanceof Error ? err.message : 'Failed to send comment');
+    }
   };
 
   const detailComments = activeDetailPost
@@ -208,26 +253,6 @@ export function ForumView({
             {user ? t.forum.publishBtn : t.forum.loginToPublish}
           </button>
         </div>
-
-        {/* Role status strip (Guest / Admin) */}
-        {role === 'guest' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-4 py-2.5 text-xs text-[var(--nv-text-muted)]">
-            <span>{t.forum.guestBanner}</span>
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="font-semibold text-[var(--nv-accent)] hover:underline"
-            >
-              {t.topBar.signInButton}
-            </button>
-          </div>
-        )}
-        {role === 'admin' && (
-          <div className="flex items-center gap-2 rounded-2xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2 text-xs text-indigo-500">
-            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{t.forum.adminModerationBanner}</span>
-          </div>
-        )}
 
         {/* Search, Sort & Category Filter Bar */}
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -270,7 +295,7 @@ export function ForumView({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as ForumSortMode)}
-              aria-label="Sort forum posts"
+              aria-label={isVi ? 'Sắp xếp bài viết' : 'Sort forum posts'}
               className="h-9 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 text-xs font-medium text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
             >
               <option value="latest">{t.forum.sortLatest}</option>
@@ -295,16 +320,21 @@ export function ForumView({
                   className="flex flex-col justify-between rounded-3xl border border-[var(--nv-border)] bg-[var(--nv-surface)] p-4 shadow-sm transition hover:border-[var(--nv-border-strong)] hover:shadow-md"
                 >
                   <div>
-                    <div
-                      onClick={() => setDetailPostId(post.id)}
-                      className="cursor-pointer"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeletePostId(null);
+                        setConfirmDeleteCommentId(null);
+                        setDetailPostId(post.id);
+                      }}
+                      className="block w-full text-left"
                     >
                       <MiniGraphPreview
                         snapshot={post.snapshot}
                         height={132}
                         label={post.title}
                       />
-                    </div>
+                    </button>
 
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <span className="rounded-full border border-[var(--nv-border)] bg-[var(--nv-muted)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--nv-accent)]">
@@ -317,7 +347,11 @@ export function ForumView({
 
                     <button
                       type="button"
-                      onClick={() => setDetailPostId(post.id)}
+                      onClick={() => {
+                        setConfirmDeletePostId(null);
+                        setConfirmDeleteCommentId(null);
+                        setDetailPostId(post.id);
+                      }}
                       className="mt-2 block text-left text-sm font-bold text-[var(--nv-text)] transition hover:text-[var(--nv-accent)]"
                     >
                       {post.title}
@@ -332,12 +366,14 @@ export function ForumView({
                     {post.tags.length > 0 && (
                       <div className="mt-2.5 flex flex-wrap gap-1">
                         {post.tags.slice(0, 4).map((tag) => (
-                          <span
+                          <button
                             key={tag}
-                            className="rounded-md border border-[var(--nv-border)] bg-[var(--nv-muted)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--nv-text-muted)]"
+                            type="button"
+                            onClick={() => setForumSearch(forumSearch === tag ? '' : tag)}
+                            className="rounded-md border border-[var(--nv-border)] bg-[var(--nv-muted)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--nv-text-muted)] transition hover:border-[var(--nv-accent)] hover:text-[var(--nv-accent)]"
                           >
                             #{tag}
-                          </span>
+                          </button>
                         ))}
                       </div>
                     )}
@@ -346,21 +382,27 @@ export function ForumView({
                   <div className="mt-4 space-y-3 border-t border-[var(--nv-border)] pt-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          style={{ backgroundColor: post.authorAvatarColor }}
-                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                        >
-                          {post.authorName.slice(0, 2).toUpperCase()}
+                        {(() => {
+                          const displayAuthor = isOfficialAuthor(post.authorId, post.authorHandle)
+                            ? 'NodeVerse'
+                            : post.authorName;
+                          return (
+                            <>
+                              <span
+                                style={{ backgroundColor: post.authorAvatarColor }}
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                              >
+                                {displayAuthor.slice(0, 2).toUpperCase()}
+                              </span>
+                              <span className="truncate text-[11px] font-medium text-[var(--nv-text-muted)]">
+                                {displayAuthor}
+                              </span>
+                            </>
+                          );
+                        })()}
+                        <span className="hidden font-mono text-[10px] text-[var(--nv-text-subtle)] sm:inline">
+                          · {formatShortDate(post.createdAt, locale)}
                         </span>
-                        <span className="truncate text-[11px] font-medium text-[var(--nv-text-muted)]">
-                          {post.authorName}
-                        </span>
-                        {(post.authorRole === 'admin' || post.authorHandle === 'admin') && (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-bold text-indigo-500">
-                            <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
-                            {t.forum.adminBadge}
-                          </span>
-                        )}
                       </div>
 
                       <div className="flex items-center gap-2 text-[11px] text-[var(--nv-text-muted)]">
@@ -444,28 +486,42 @@ export function ForumView({
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span
-                    style={{ backgroundColor: activeDetailPost.authorAvatarColor }}
-                    className="flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold text-white"
-                  >
-                    {activeDetailPost.authorName.slice(0, 2).toUpperCase()}
-                  </span>
-                  <span className="text-xs font-medium text-[var(--nv-text)]">
-                    {t.forum.byAuthor(
-                      activeDetailPost.authorName,
-                      activeDetailPost.authorHandle,
-                    )}
-                  </span>
-                  {(activeDetailPost.authorRole === 'admin' ||
-                    activeDetailPost.authorHandle === 'admin') && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-500">
-                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                      {t.forum.adminBadge}
-                    </span>
+                  {isOfficialAuthor(
+                    activeDetailPost.authorId,
+                    activeDetailPost.authorHandle,
+                  ) ? (
+                    <>
+                      <span
+                        style={{ backgroundColor: activeDetailPost.authorAvatarColor }}
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold text-white"
+                      >
+                        NV
+                      </span>
+                      <span className="text-xs font-medium text-[var(--nv-text)]">
+                        NodeVerse
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span
+                        style={{ backgroundColor: activeDetailPost.authorAvatarColor }}
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold text-white"
+                      >
+                        {activeDetailPost.authorName.slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="text-xs font-medium text-[var(--nv-text)]">
+                        {t.forum.byAuthor(
+                          activeDetailPost.authorName,
+                          activeDetailPost.authorHandle,
+                        )}
+                      </span>
+                    </>
                   )}
                 </div>
 
                 <div className="flex items-center gap-2 text-xs text-[var(--nv-text-muted)]">
+                  <span>{formatShortDate(activeDetailPost.createdAt, locale)}</span>
+                  <span>·</span>
                   <span>{t.forum.likesCount(activeDetailPost.likes.length)}</span>
                   <span>·</span>
                   <span>{t.forum.clonesCount(activeDetailPost.cloneCount)}</span>
@@ -497,6 +553,11 @@ export function ForumView({
                       {n.title}
                     </span>
                   ))}
+                  {activeDetailPost.snapshot.nodes.length > 12 && (
+                    <span className="inline-flex items-center rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2 py-1 font-mono text-[11px] text-[var(--nv-text-muted)]">
+                      +{activeDetailPost.snapshot.nodes.length - 12} {isVi ? 'node khác' : 'more'}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -555,13 +616,26 @@ export function ForumView({
                   <button
                     type="button"
                     onClick={() => {
-                      void deletePost(activeDetailPost.id, user);
-                      setDetailPostId(null);
+                      if (confirmDeletePostId === activeDetailPost.id) {
+                        void deletePost(activeDetailPost.id, user);
+                        setConfirmDeletePostId(null);
+                        setDetailPostId(null);
+                      } else {
+                        setConfirmDeletePostId(activeDetailPost.id);
+                      }
                     }}
-                    className="ml-auto inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-500 hover:bg-rose-500/20"
+                    className={`ml-auto inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                      confirmDeletePostId === activeDetailPost.id
+                        ? 'border-rose-500 bg-rose-500 text-white hover:bg-rose-600'
+                        : 'border-rose-500/40 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20'
+                    }`}
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    {t.forum.deletePost}
+                    {confirmDeletePostId === activeDetailPost.id
+                      ? isVi
+                        ? 'Xác nhận xóa?'
+                        : 'Confirm delete?'
+                      : t.forum.deletePost}
                   </button>
                 )}
               </div>
@@ -583,35 +657,61 @@ export function ForumView({
                       className="rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] p-2.5"
                     >
                       <div className="flex items-center gap-2">
-                        <span
-                          style={{ backgroundColor: cmt.authorAvatarColor }}
-                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
-                        >
-                          {cmt.authorName.slice(0, 2).toUpperCase()}
-                        </span>
-                        <span className="truncate text-xs font-semibold text-[var(--nv-text)]">
-                          {cmt.authorName}
-                        </span>
-                        {(cmt.authorRole === 'admin' || cmt.authorHandle === 'admin') && (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-bold text-indigo-500">
-                            <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
-                            {t.forum.adminBadge}
-                          </span>
+                        {isOfficialAuthor(cmt.authorId, cmt.authorHandle) ? (
+                          <>
+                            <span
+                              style={{ backgroundColor: cmt.authorAvatarColor }}
+                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
+                            >
+                              NV
+                            </span>
+                            <span className="truncate text-xs font-semibold text-[var(--nv-text)]">
+                              NodeVerse
+                            </span>
+                            <span className="font-mono text-[10px] text-[var(--nv-text-subtle)]">
+                              · {formatShortDate(cmt.createdAt, locale)}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span
+                              style={{ backgroundColor: cmt.authorAvatarColor }}
+                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
+                            >
+                              {cmt.authorName.slice(0, 2).toUpperCase()}
+                            </span>
+                            <span className="truncate text-xs font-semibold text-[var(--nv-text)]">
+                              {cmt.authorName}
+                            </span>
+                            <span className="font-mono text-[10px] text-[var(--nv-text-subtle)]">
+                              @{cmt.authorHandle} · {formatShortDate(cmt.createdAt, locale)}
+                            </span>
+                          </>
                         )}
-                        <span className="font-mono text-[10px] text-[var(--nv-text-subtle)]">
-                          @{cmt.authorHandle}
-                        </span>
                         {canDeleteForumComment(user, cmt) && user && (
                           <button
                             type="button"
-                            onClick={() =>
-                              void deleteComment(cmt.id, activeDetailPost.id, user)
-                            }
+                            onClick={() => {
+                              if (confirmDeleteCommentId === cmt.id) {
+                                void deleteComment(cmt.id, activeDetailPost.id, user);
+                                setConfirmDeleteCommentId(null);
+                              } else {
+                                setConfirmDeleteCommentId(cmt.id);
+                              }
+                            }}
                             aria-label={t.forum.deleteComment}
                             title={t.forum.deleteComment}
-                            className="ml-auto rounded p-1 text-[var(--nv-text-subtle)] transition hover:bg-rose-500/10 hover:text-rose-500"
+                            className={`ml-auto rounded px-1.5 py-0.5 text-[10px] transition ${
+                              confirmDeleteCommentId === cmt.id
+                                ? 'bg-rose-500 font-semibold text-white'
+                                : 'text-[var(--nv-text-subtle)] hover:bg-rose-500/10 hover:text-rose-500'
+                            }`}
                           >
-                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            {confirmDeleteCommentId === cmt.id ? (
+                              <span>{isVi ? 'Xóa?' : 'Del?'}</span>
+                            ) : (
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            )}
                           </button>
                         )}
                       </div>
@@ -622,6 +722,12 @@ export function ForumView({
                   ))
                 )}
               </div>
+
+              {commentError && (
+                <p role="alert" className="mb-2 rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-500">
+                  {commentError}
+                </p>
+              )}
 
               {user ? (
                 <form onSubmit={handleAddComment} className="flex gap-2">
@@ -731,6 +837,12 @@ export function ForumView({
             />
           </div>
 
+          {publishError && (
+            <p role="alert" className="rounded-xl bg-rose-500/15 px-3 py-2 text-xs text-rose-500">
+              {publishError}
+            </p>
+          )}
+
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -741,7 +853,7 @@ export function ForumView({
             </button>
             <button
               type="submit"
-              disabled={publishing || !postTitle.trim()}
+              disabled={publishing || !postTitle.trim() || nodes.length === 0}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
             >
               <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />

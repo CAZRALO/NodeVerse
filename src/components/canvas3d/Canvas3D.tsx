@@ -8,6 +8,7 @@ import {
   Globe2,
   Layers,
   Orbit,
+  Plus,
   RotateCw,
   SlidersHorizontal,
   Sparkles,
@@ -65,6 +66,35 @@ interface Graph3DLink {
 interface OrbitControlsLike {
   autoRotate?: boolean;
   autoRotateSpeed?: number;
+  target?: THREE.Vector3;
+}
+
+interface NodeVisualHandle {
+  nodeGroup: THREE.Group;
+  coreMat: THREE.MeshPhongMaterial;
+  rings: THREE.Mesh[];
+  haloMesh: THREE.Mesh | null;
+  labelSprite: THREE.Sprite;
+  radius: number;
+  baseColor: string;
+  title: string;
+  tags: string[];
+  isRoot: boolean;
+}
+
+const boardPositionCaches = new Map<string, Map<string, { x: number; y: number; z: number }>>();
+const boardCameraCaches = new Map<
+  string,
+  { pos: { x: number; y: number; z: number }; lookAt: { x: number; y: number; z: number } }
+>();
+
+function getBoardPositionCache(key: string): Map<string, { x: number; y: number; z: number }> {
+  let cache = boardPositionCaches.get(key);
+  if (!cache) {
+    cache = new Map();
+    boardPositionCaches.set(key, cache);
+  }
+  return cache;
 }
 
 export function Canvas3D(): React.ReactElement {
@@ -72,23 +102,33 @@ export function Canvas3D(): React.ReactElement {
   const locale = useSettingsStore((s) => s.locale);
   const isVi = locale === 'vi';
   const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
+  const labels3DMode = useSettingsStore((s) => s.labels3DMode);
+  const cycleLabels3DMode = useSettingsStore((s) => s.cycleLabels3DMode);
+  const rightStudioCollapsed = useSettingsStore((s) => s.rightStudioCollapsed);
+  const rightStudioTab = useSettingsStore((s) => s.rightStudioTab);
   const storeNodes = useGraphStore((s) => s.nodes);
   const storeEdges = useGraphStore((s) => s.edges);
   const storeGroups = useGraphStore((s) => s.groups);
   const boards = useGraphStore((s) => s.boards);
   const activeBoardId = useGraphStore((s) => s.activeBoardId);
+  const scope = useGraphStore((s) => s.canvas3dScope);
+  const setScope = useGraphStore((s) => s.setCanvas3dScope);
   const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
   const searchQuery = useGraphStore((s) => s.searchQuery);
   const focusNode3DTrigger = useGraphStore((s) => s.focusNode3DTrigger);
   const presentationMode = useGraphStore((s) => s.presentationMode);
   const presentationOrder = useGraphStore((s) => s.presentationOrder);
   const presentationIndex = useGraphStore((s) => s.presentationIndex);
+  const readOnlyPreview = useGraphStore((s) => s.readOnlyPreview);
   const selectSingleNode = useGraphStore((s) => s.selectSingleNode);
   const clearSelection = useGraphStore((s) => s.clearSelection);
   const setViewMode = useGraphStore((s) => s.setViewMode);
   const switchBoard = useGraphStore((s) => s.switchBoard);
+  const addChildNode = useGraphStore((s) => s.addChildNode);
+  const deleteNodes = useGraphStore((s) => s.deleteNodes);
+  const undo = useGraphStore((s) => s.undo);
+  const redo = useGraphStore((s) => s.redo);
 
-  const [scope, setScope] = useState<'board' | 'universe'>('board');
   const [universeData, setUniverseData] = useState<{
     boards: BoardData[];
     nodes: NodeData[];
@@ -100,7 +140,7 @@ export function Canvas3D(): React.ReactElement {
     const onUniverseEvt = () => setScope('universe');
     window.addEventListener('nv-open-universe-3d', onUniverseEvt);
     return () => window.removeEventListener('nv-open-universe-3d', onUniverseEvt);
-  }, []);
+  }, [setScope]);
 
   useEffect(() => {
     if (scope !== 'universe') return;
@@ -147,21 +187,32 @@ export function Canvas3D(): React.ReactElement {
   const edges = scope === 'universe' && universeData ? universeData.edges : storeEdges;
   const groups = scope === 'universe' && universeData ? universeData.groups : storeGroups;
 
-  const { isMobile, isCoarsePointer } = useMediaQuery();
+  const { isDesktop, isMobile, isCoarsePointer } = useMediaQuery();
   const lowPowerGpu = isMobile || isCoarsePointer;
   const isMobileRef = useRef(isMobile);
+  const isDesktopRef = useRef(isDesktop);
   isMobileRef.current = isMobile;
+  isDesktopRef.current = isDesktop;
+
+  const cacheKey = `${activeBoardId}:${scope}`;
+  const cacheKeyRef = useRef(cacheKey);
+  cacheKeyRef.current = cacheKey;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<ForceGraph3DInstance<Graph3DNode, Graph3DLink> | null>(null);
-  const positionCacheRef = useRef<Map<string, { x: number; y: number; z: number }>>(new Map());
+  const positionCacheRef = useRef<Map<string, { x: number; y: number; z: number }>>(
+    getBoardPositionCache(cacheKey),
+  );
+  positionCacheRef.current = getBoardPositionCache(cacheKey);
   const customObjectsRef = useRef<Set<THREE.Object3D>>(new Set());
+  const nodeVisualsRef = useRef<Map<string, NodeVisualHandle>>(new Map());
+  const edgeLabelSpritesRef = useRef<Map<string, THREE.Sprite>>(new Map());
   const starfieldRef = useRef<THREE.Points | null>(null);
   const bubbleContainerRef = useRef<THREE.Group | null>(null);
   const bubbleMeshesRef = useRef<Map<string, THREE.Group>>(new Map());
+  const lastNodeClickRef = useRef<{ id: string; time: number } | null>(null);
 
-  const [showLabels, setShowLabels] = useState(true);
-  const [showLegend, setShowLegend] = useState(true);
+  const [showLegend, setShowLegend] = useState(() => !isMobile);
   const [showBubbles, setShowBubbles] = useState(true);
   const [layoutMode, setLayoutMode] = useState<LayoutMode3D>('force');
   const [autoOrbit, setAutoOrbit] = useState(false);
@@ -181,6 +232,30 @@ export function Canvas3D(): React.ReactElement {
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
+
+  const flyCameraToNode = useCallback((node: { x?: number; y?: number; z?: number }, distance = 135) => {
+    const fg = graphRef.current;
+    if (!fg) return;
+    const x = node.x ?? 0;
+    const y = node.y ?? 0;
+    const z = node.z ?? 0;
+    const camPos = fg.camera()?.position;
+    let dx = camPos ? camPos.x - x : 0;
+    let dy = camPos ? camPos.y - y : 35;
+    let dz = camPos ? camPos.z - z : distance;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1) {
+      dx = 0;
+      dy = 35;
+      dz = distance;
+    } else {
+      const scale = distance / len;
+      dx *= scale;
+      dy *= scale;
+      dz *= scale;
+    }
+    fg.cameraPosition({ x: x + dx, y: y + dy, z: z + dz }, { x, y, z }, 700);
+  }, []);
 
   // Keep focusedNodeId synced when selection changes externally
   useEffect(() => {
@@ -227,19 +302,25 @@ export function Canvas3D(): React.ReactElement {
 
   const highlightNodesRef = useRef(highlightNodes);
   const highlightLinksRef = useRef(highlightLinks);
-  const showLabelsRef = useRef(showLabels);
+  const labels3DModeRef = useRef(labels3DMode);
   const searchQueryRef = useRef(searchQuery.trim().toLowerCase());
+  const focusedNodeIdRef = useRef(focusedNodeId);
+  const focusedGroupIdRef = useRef(focusedGroupId);
 
   highlightNodesRef.current = highlightNodes;
   highlightLinksRef.current = highlightLinks;
-  showLabelsRef.current = showLabels;
+  labels3DModeRef.current = labels3DMode;
   searchQueryRef.current = searchQuery.trim().toLowerCase();
+  focusedNodeIdRef.current = focusedNodeId;
+  focusedGroupIdRef.current = focusedGroupId;
 
   const disposeTrackedObjects = () => {
     for (const obj of customObjectsRef.current) {
       disposeObjectTextures(obj);
     }
     customObjectsRef.current.clear();
+    nodeVisualsRef.current.clear();
+    edgeLabelSpritesRef.current.clear();
   };
 
   const updateGroupBubblesPosition = useCallback(() => {
@@ -280,7 +361,7 @@ export function Canvas3D(): React.ReactElement {
     const initialW = container.clientWidth || window.innerWidth;
     const initialH = container.clientHeight || window.innerHeight;
     const isDark = resolvedTheme === 'dark';
-    const bgHex = isDark ? '#131417' : '#F7F8FA';
+    const bgHex = isDark ? '#131417' : '#F4F6FA';
 
     const fg = new ForceGraph3D<Graph3DNode, Graph3DLink>(container, {
       controlType: 'orbit',
@@ -300,7 +381,7 @@ export function Canvas3D(): React.ReactElement {
       .nodeRelSize(6)
       .nodeVal((n) => n.val)
       .nodeOpacity(0.95)
-      .linkOpacity(0.75)
+      .linkOpacity(isDark ? 0.75 : 0.88)
       .linkCurvature((l) => (l.edgeData.type === 'relation' ? 0.2 : 0))
       .linkDirectionalArrowRelPos(1)
       .linkDirectionalArrowLength((l) => (l.edgeData.direction === 'none' ? 0 : 4.5))
@@ -318,23 +399,17 @@ export function Canvas3D(): React.ReactElement {
         }
       })
       .onNodeClick((node) => {
+        const now = Date.now();
+        const prev = lastNodeClickRef.current;
+        const isDouble = Boolean(prev && prev.id === node.id && now - prev.time < 380);
+        lastNodeClickRef.current = { id: node.id, time: now };
+
         setFocusedGroupId(null);
         setFocusedNodeId(node.id);
-        selectSingleNode(node.id, !isMobileRef.current);
-        const x = node.x ?? 0;
-        const y = node.y ?? 0;
-        const z = node.z ?? 0;
-        const distance = 140;
-        const distRatio = 1 + distance / Math.hypot(x, y, z || 1);
-        fg.cameraPosition(
-          {
-            x: x * distRatio || distance,
-            y: y * distRatio || 35,
-            z: z * distRatio || distance,
-          },
-          { x, y, z },
-          800,
-        );
+        selectSingleNode(node.id, !isDesktopRef.current && !isMobileRef.current);
+        if (isDouble) {
+          flyCameraToNode(node, 135);
+        }
       })
       .onBackgroundClick(() => {
         setFocusedNodeId(null);
@@ -372,7 +447,7 @@ export function Canvas3D(): React.ReactElement {
     // Soft atmospheric fog & 3-point dimensional scene lighting
     const scene = fg.scene();
     if (scene) {
-      scene.fog = new THREE.FogExp2(bgHex, 0.00072);
+      scene.fog = new THREE.FogExp2(bgHex, isDark ? 0.00072 : 0.00046);
       const ambient = new THREE.AmbientLight(0xffffff, isDark ? 0.72 : 0.92);
       const keyLight = new THREE.DirectionalLight(0xffffff, isDark ? 0.95 : 0.75);
       keyLight.position.set(160, 220, 180);
@@ -415,9 +490,43 @@ export function Canvas3D(): React.ReactElement {
         n.vy = (n.vy ?? 0) + (c.y - (n.y ?? 0)) * strength;
         n.vz = (n.vz ?? 0) + (c.z - (n.z ?? 0)) * strength;
       }
+
+      // Gentle inter-group repulsion so group spheres separate cleanly
+      const groupList = Array.from(centroids.entries());
+      for (let i = 0; i < groupList.length; i++) {
+        for (let j = i + 1; j < groupList.length; j++) {
+          const [gidA, ca] = groupList[i];
+          const [gidB, cb] = groupList[j];
+          const dx = cb.x - ca.x;
+          const dy = cb.y - ca.y;
+          const dz = cb.z - ca.z;
+          const dist = Math.hypot(dx, dy, dz) || 1;
+          if (dist < 130) {
+            const push = ((130 - dist) / dist) * 0.04 * alpha;
+            for (const n of currentData.nodes) {
+              if (n.groupId === gidA) {
+                n.vx = (n.vx ?? 0) - dx * push;
+                n.vy = (n.vy ?? 0) - dy * push;
+                n.vz = (n.vz ?? 0) - dz * push;
+              } else if (n.groupId === gidB) {
+                n.vx = (n.vx ?? 0) + dx * push;
+                n.vy = (n.vy ?? 0) + dy * push;
+                n.vz = (n.vz ?? 0) + dz * push;
+              }
+            }
+          }
+        }
+      }
     });
 
     graphRef.current = fg;
+
+    const savedCam = boardCameraCaches.get(cacheKeyRef.current);
+    if (savedCam) {
+      window.requestAnimationFrame(() => {
+        graphRef.current?.cameraPosition(savedCam.pos, savedCam.lookAt, 0);
+      });
+    }
 
     const ro = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
@@ -427,6 +536,27 @@ export function Canvas3D(): React.ReactElement {
     ro.observe(container);
 
     return () => {
+      const currentKey = cacheKeyRef.current;
+      const cache = getBoardPositionCache(currentKey);
+      for (const existing of fg.graphData().nodes) {
+        if (
+          typeof existing.x === 'number' &&
+          typeof existing.y === 'number' &&
+          typeof existing.z === 'number'
+        ) {
+          cache.set(existing.id, { x: existing.x, y: existing.y, z: existing.z });
+        }
+      }
+      const camPos = fg.camera()?.position;
+      const ctrlTarget = (fg.controls() as OrbitControlsLike | undefined)?.target;
+      if (camPos) {
+        boardCameraCaches.set(currentKey, {
+          pos: { x: camPos.x, y: camPos.y, z: camPos.z },
+          lookAt: ctrlTarget
+            ? { x: ctrlTarget.x, y: ctrlTarget.y, z: ctrlTarget.z }
+            : { x: 0, y: 0, z: 0 },
+        });
+      }
       ro.disconnect();
       domEl?.removeEventListener('webglcontextlost', handleContextLost);
       domEl?.removeEventListener('webglcontextrestored', handleContextRestored);
@@ -455,11 +585,11 @@ export function Canvas3D(): React.ReactElement {
     const fg = graphRef.current;
     if (!fg) return;
     const isDark = resolvedTheme === 'dark';
-    const bgHex = isDark ? '#131417' : '#F7F8FA';
-    fg.backgroundColor(bgHex);
+    const bgHex = isDark ? '#131417' : '#F4F6FA';
+    fg.backgroundColor(bgHex).linkOpacity(isDark ? 0.75 : 0.88);
     const scene = fg.scene();
     if (scene) {
-      scene.fog = new THREE.FogExp2(bgHex, 0.00072);
+      scene.fog = new THREE.FogExp2(bgHex, isDark ? 0.00072 : 0.00046);
       if (starfieldRef.current) {
         scene.remove(starfieldRef.current);
         disposeObjectTextures(starfieldRef.current);
@@ -602,21 +732,25 @@ export function Canvas3D(): React.ReactElement {
     fg.graphData({ nodes: graphNodes, links: graphLinks });
   }, [nodes, edges, groupMap, hierarchyMetaMap, scope, boards]);
 
-  // Update glossy custom objects and dispose previous custom textures/halos before refreshing
+  const structureKey = useMemo(() => {
+    const nIds = nodes.map((n) => n.id).sort().join(',');
+    const eIds = edges.map((e) => `${e.id}:${e.label ?? ''}`).sort().join(',');
+    const gIds = groups.map((g) => g.id).sort().join(',');
+    return `${scope}|${resolvedTheme}|${lowPowerGpu ? 1 : 0}|${nIds}|${eIds}|${gIds}`;
+  }, [nodes, edges, groups, resolvedTheme, lowPowerGpu, scope]);
+
+  // Build glossy custom objects and text sprites once per structural graph/theme change
   useEffect(() => {
     const fg = graphRef.current;
     if (!fg) return;
 
     disposeTrackedObjects();
 
-    const hasFocus = Boolean(focusedNodeId || focusedGroupId);
-    const query = searchQueryRef.current;
-    const isDark = resolvedTheme === 'dark';
-    const dimLinkColor = isDark ? 'rgba(51, 65, 85, 0.22)' : 'rgba(148, 163, 184, 0.28)';
-
     fg.nodeResolution(lowPowerGpu ? 8 : 14)
       .nodeThreeObjectExtend(false)
       .nodeThreeObject((node) => {
+        const hasFocus = Boolean(focusedNodeIdRef.current || focusedGroupIdRef.current);
+        const query = searchQueryRef.current;
         const isHighlighted = hasFocus && highlightNodesRef.current.has(node.id);
         const isSearchMatch =
           query.length > 0 &&
@@ -625,59 +759,77 @@ export function Canvas3D(): React.ReactElement {
         const dimmed =
           (hasFocus && !isHighlighted) || (query.length > 0 && !isSearchMatch);
 
-        const group = createGlossyNodeObject({
+        const handle = createGlossyNodeObject({
           color: node.color,
           radius: node.radius,
           isRoot: node.isRoot,
           isHub: node.degree >= 3,
-          isFocused: focusedNodeId === node.id || isHighlighted,
+          isFocused: focusedNodeIdRef.current === node.id || isHighlighted,
           isSearchMatch,
           isDimmed: dimmed,
           lowPowerGpu,
           theme: resolvedTheme,
         });
 
-        if (showLabelsRef.current || isHighlighted || isSearchMatch || node.isRoot) {
-          const sprite = createTextPillSprite(node.nodeData.title, node.color, {
-            fontSize: node.isRoot ? 24 : 21,
-            scaleFactor: 0.14,
-            dimmed,
-            theme: resolvedTheme,
-            accentDot: true,
-            isRoot: node.isRoot,
-          });
-          sprite.position.set(0, node.radius + 6.5, 0);
-          group.add(sprite);
-        }
+        const sprite = createTextPillSprite(node.nodeData.title, node.color, {
+          fontSize: node.isRoot ? 24 : 21,
+          scaleFactor: 0.14,
+          dimmed: false,
+          theme: resolvedTheme,
+          accentDot: true,
+          isRoot: node.isRoot,
+        });
+        sprite.position.set(0, node.radius + 6.5, 0);
+        const mode = labels3DModeRef.current;
+        sprite.visible =
+          mode === 'all'
+            ? !dimmed || node.isRoot
+            : mode === 'smart'
+              ? node.isRoot ||
+                focusedNodeIdRef.current === node.id ||
+                hoveredIdRef.current === node.id ||
+                isHighlighted ||
+                isSearchMatch
+              : focusedNodeIdRef.current === node.id || hoveredIdRef.current === node.id;
+        handle.group.add(sprite);
 
-        customObjectsRef.current.add(group);
-        return group;
-      })
-      .linkColor((link) => {
-        const isHighlighted = !hasFocus || highlightLinksRef.current.has(link.id);
-        return isHighlighted ? link.color : dimLinkColor;
-      })
-      .linkWidth((link) => {
-        if (hasFocus && highlightLinksRef.current.has(link.id)) return 2.6;
-        return link.edgeData.type === 'hierarchy' ? 1.6 : 1.05;
-      })
-      .linkDirectionalParticles((link) => {
-        if (hasFocus && highlightLinksRef.current.has(link.id)) return 2;
-        return lowPowerGpu ? 0 : link.edgeData.type === 'relation' ? 1 : 0;
+        nodeVisualsRef.current.set(node.id, {
+          nodeGroup: handle.group,
+          coreMat: handle.coreMat,
+          rings: handle.rings,
+          haloMesh: handle.haloMesh,
+          labelSprite: sprite,
+          radius: node.radius,
+          baseColor: node.color,
+          title: node.nodeData.title,
+          tags: node.nodeData.tags,
+          isRoot: node.isRoot,
+        });
+
+        customObjectsRef.current.add(handle.group);
+        return handle.group;
       })
       .linkThreeObjectExtend(true)
       .linkThreeObject((link) => {
         const labelText = link.edgeData.label?.trim();
-        if (!labelText || !showLabelsRef.current) return new THREE.Group();
-        const dimmed = hasFocus && !highlightLinksRef.current.has(link.id);
+        if (!labelText) return new THREE.Group();
         const sprite = createTextPillSprite(labelText, link.color, {
           fontSize: 18,
           scaleFactor: 0.115,
-          dimmed,
+          dimmed: false,
           maxChars: 24,
           theme: resolvedTheme,
           accentDot: false,
         });
+        const mode = labels3DModeRef.current;
+        const hasFocus = Boolean(focusedNodeIdRef.current || focusedGroupIdRef.current);
+        sprite.visible =
+          mode === 'all'
+            ? !hasFocus || highlightLinksRef.current.has(link.id)
+            : mode === 'smart'
+              ? hasFocus && highlightLinksRef.current.has(link.id)
+              : false;
+        edgeLabelSpritesRef.current.set(link.id, sprite);
         customObjectsRef.current.add(sprite);
         return sprite;
       })
@@ -691,17 +843,188 @@ export function Canvas3D(): React.ReactElement {
       });
 
     fg.refresh();
+  }, [structureKey]);
+
+  // Zero-rebuild in-place title, tag, and color sync when editing in Inspector while in 3D
+  useEffect(() => {
+    for (const node of nodes) {
+      const vis = nodeVisualsRef.current.get(node.id);
+      if (!vis) continue;
+      const grp = node.groupId ? groupMap.get(node.groupId) : undefined;
+      const nextColor = grp?.color ?? node.color;
+      vis.tags = node.tags;
+
+      if (vis.title !== node.title || vis.baseColor !== nextColor) {
+        vis.title = node.title;
+        vis.baseColor = nextColor;
+
+        const prevSprite = vis.labelSprite;
+        const wasVisible = prevSprite.visible;
+        vis.nodeGroup.remove(prevSprite);
+        disposeObjectTextures(prevSprite);
+
+        const nextSprite = createTextPillSprite(node.title, nextColor, {
+          fontSize: vis.isRoot ? 24 : 21,
+          scaleFactor: 0.14,
+          dimmed: false,
+          theme: resolvedTheme,
+          accentDot: true,
+          isRoot: vis.isRoot,
+        });
+        nextSprite.position.set(0, vis.radius + 6.5, 0);
+        nextSprite.visible = wasVisible;
+        vis.nodeGroup.add(nextSprite);
+        vis.labelSprite = nextSprite;
+
+        vis.coreMat.color.set(nextColor);
+        vis.coreMat.emissive.set(nextColor);
+        for (const ring of vis.rings) {
+          (ring.material as THREE.MeshBasicMaterial).color.set(nextColor);
+        }
+        if (vis.haloMesh) {
+          (vis.haloMesh.material as THREE.MeshBasicMaterial).color.set(nextColor);
+        }
+      }
+    }
+  }, [nodes, groupMap, resolvedTheme]);
+
+  // Zero-stutter in-place updates for focus/hover/search/label-mode without rebuilding Three.js objects
+  useEffect(() => {
+    const fg = graphRef.current;
+    if (!fg) return;
+
+    const hasFocus = Boolean(focusedNodeId || focusedGroupId);
+    const query = searchQuery.trim().toLowerCase();
+    const isDark = resolvedTheme === 'dark';
+    const dimColor = isDark ? '#334155' : '#cbd5e1';
+    const dimLinkColor = isDark ? 'rgba(51, 65, 85, 0.22)' : 'rgba(148, 163, 184, 0.28)';
+
+    for (const [id, vis] of nodeVisualsRef.current) {
+      const isHighlighted = hasFocus && highlightNodes.has(id);
+      const isSearchMatch =
+        query.length > 0 &&
+        (vis.title.toLowerCase().includes(query) ||
+          vis.tags.some((tg) => tg.toLowerCase().includes(query)));
+      const dimmed = (hasFocus && !isHighlighted) || (query.length > 0 && !isSearchMatch);
+      const isFocusedOrHovered = focusedNodeId === id || hoveredNodeId === id;
+
+      vis.coreMat.color.set(dimmed ? dimColor : vis.baseColor);
+      vis.coreMat.emissive.set(dimmed ? '#000000' : vis.baseColor);
+      vis.coreMat.emissiveIntensity =
+        isFocusedOrHovered || isHighlighted
+          ? 0.42
+          : vis.isRoot
+            ? 0.28
+            : isDark
+              ? 0.16
+              : 0.08;
+      vis.coreMat.opacity = dimmed ? 0.32 : 0.96;
+
+      for (const ring of vis.rings) {
+        ring.visible = !dimmed;
+      }
+      if (vis.haloMesh) {
+        vis.haloMesh.visible =
+          !dimmed && (isFocusedOrHovered || isSearchMatch || vis.isRoot);
+      }
+
+      if (labels3DMode === 'all') {
+        vis.labelSprite.visible = !dimmed || vis.isRoot;
+      } else if (labels3DMode === 'smart') {
+        vis.labelSprite.visible =
+          vis.isRoot ||
+          isFocusedOrHovered ||
+          isHighlighted ||
+          isSearchMatch;
+      } else {
+        vis.labelSprite.visible = isFocusedOrHovered;
+      }
+    }
+
+    for (const [linkId, sprite] of edgeLabelSpritesRef.current) {
+      if (labels3DMode === 'all') {
+        sprite.visible = !hasFocus || highlightLinks.has(linkId);
+      } else if (labels3DMode === 'smart') {
+        sprite.visible = hasFocus && highlightLinks.has(linkId);
+      } else {
+        sprite.visible = false;
+      }
+    }
+
+    fg.linkColor((link) => {
+      const isHighlighted = !hasFocus || highlightLinks.has(link.id);
+      return isHighlighted ? link.color : dimLinkColor;
+    })
+      .linkWidth((link) => {
+        if (hasFocus && highlightLinks.has(link.id)) return 2.6;
+        if (isDark) return link.edgeData.type === 'hierarchy' ? 1.6 : 1.05;
+        return link.edgeData.type === 'hierarchy' ? 1.9 : 1.25;
+      })
+      .linkDirectionalParticles((link) => {
+        if (hasFocus && highlightLinks.has(link.id)) return 2;
+        return lowPowerGpu ? 0 : link.edgeData.type === 'relation' ? 1 : 0;
+      });
   }, [
     focusedNodeId,
     focusedGroupId,
-    showLabels,
+    hoveredNodeId,
+    labels3DMode,
     searchQuery,
-    lowPowerGpu,
     resolvedTheme,
-    nodes,
-    edges,
-    groups,
+    lowPowerGpu,
+    highlightNodes,
+    highlightLinks,
   ]);
+
+  // Keyboard shortcuts inside 3D View (Tab add child, Delete, Undo/Redo, Escape)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        document.querySelector('dialog[open]') ||
+        document.querySelector('[data-command-palette="open"]')
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        setFocusedNodeId(null);
+        setFocusedGroupId(null);
+        clearSelection();
+        return;
+      }
+
+      if (readOnlyPreview) return;
+
+      if (e.key === 'Tab' && selectedNodeIds.length === 1 && scope === 'board') {
+        e.preventDefault();
+        addChildNode(selectedNodeIds[0]);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedNodeIds.length > 0 && scope === 'board') {
+        e.preventDefault();
+        deleteNodes(selectedNodeIds);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedNodeIds, scope, readOnlyPreview, addChildNode, deleteNodes, undo, redo, clearSelection]);
 
   // Fly camera to active node during 3D Presentation Mode
   useEffect(() => {
@@ -713,21 +1036,8 @@ export function Canvas3D(): React.ReactElement {
 
     setFocusedGroupId(null);
     setFocusedNodeId(target.id);
-    const x = target.x ?? 0;
-    const y = target.y ?? 0;
-    const z = target.z ?? 0;
-    const dist = 130;
-    const ratio = 1 + dist / Math.hypot(x, y, z || 1);
-    fg.cameraPosition(
-      {
-        x: x * ratio || dist,
-        y: y * ratio || 35,
-        z: z * ratio || dist,
-      },
-      { x, y, z },
-      750,
-    );
-  }, [presentationMode, presentationIndex, presentationOrder]);
+    flyCameraToNode(target, 130);
+  }, [presentationMode, presentationIndex, presentationOrder, flyCameraToNode]);
 
   // Fly camera to a specific node when triggered via Search or Inspector
   useEffect(() => {
@@ -738,21 +1048,8 @@ export function Canvas3D(): React.ReactElement {
 
     setFocusedGroupId(null);
     setFocusedNodeId(target.id);
-    const x = target.x ?? 0;
-    const y = target.y ?? 0;
-    const z = target.z ?? 0;
-    const dist = 140;
-    const ratio = 1 + dist / Math.hypot(x, y, z || 1);
-    fg.cameraPosition(
-      {
-        x: x * ratio || dist,
-        y: y * ratio || 35,
-        z: z * ratio || dist,
-      },
-      { x, y, z },
-      800,
-    );
-  }, [focusNode3DTrigger]);
+    flyCameraToNode(target, 140);
+  }, [focusNode3DTrigger, flyCameraToNode]);
 
   const focusedNeighborsCount = useMemo(() => {
     if (!focusedNodeId) return 0;
@@ -813,7 +1110,7 @@ export function Canvas3D(): React.ReactElement {
       {/* 3D Studio HUD */}
       <div className="pointer-events-auto absolute left-3 top-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-1 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-2 py-1.5 shadow-lg backdrop-blur-xl">
         {/* Board vs Universe Scope Switcher */}
-        {boards.length >= 2 && (
+        {(boards.length >= 2 || scope === 'universe') && (
           <>
             <div className="flex items-center rounded-xl bg-[var(--nv-muted)] p-0.5">
               <button
@@ -918,16 +1215,33 @@ export function Canvas3D(): React.ReactElement {
 
         <button
           type="button"
-          aria-pressed={showLabels}
-          onClick={() => setShowLabels((v) => !v)}
+          aria-pressed={labels3DMode !== 'off'}
+          onClick={cycleLabels3DMode}
+          title={
+            isVi
+              ? 'Chuyển chế độ nhãn 3D (Thông minh → Tất cả → Tắt)'
+              : 'Cycle 3D label density (Smart → All → Off)'
+          }
           className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-xs font-medium transition ${
-            showLabels
+            labels3DMode !== 'off'
               ? 'border-[var(--nv-pressed-border)] bg-[var(--nv-pressed-bg)] text-[var(--nv-pressed-text)]'
               : 'border-transparent text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)] hover:text-[var(--nv-text)]'
           }`}
         >
           <Tag className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">{t.canvas3d.labels3d}</span>
+          <span className="hidden sm:inline">
+            {labels3DMode === 'smart'
+              ? isVi
+                ? 'Nhãn: Thông minh'
+                : 'Labels: Smart'
+              : labels3DMode === 'all'
+                ? isVi
+                  ? 'Nhãn: Tất cả'
+                  : 'Labels: All'
+                : isVi
+                  ? 'Nhãn: Tắt'
+                  : 'Labels: Off'}
+          </span>
         </button>
 
         {groups.length > 0 && (
@@ -998,7 +1312,7 @@ export function Canvas3D(): React.ReactElement {
       </div>
 
       {/* Interactive Group Legend */}
-      {showLegend && groups.length > 0 && (
+      {showLegend && groups.length > 0 && !(isMobile && activeCardNode) && (
         <div className="pointer-events-auto absolute bottom-20 left-3 z-10 w-[228px] rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] p-3 shadow-lg backdrop-blur-xl md:bottom-4">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <span className="font-mono-heading text-[10px] font-semibold uppercase tracking-wider text-[var(--nv-text-muted)]">
@@ -1034,9 +1348,19 @@ export function Canvas3D(): React.ReactElement {
         </div>
       )}
 
-      {/* 3D Floating Hover / Focus Info Card */}
-      {activeCardNode && (
-        <div className="pointer-events-auto absolute bottom-20 right-3 z-10 hidden w-72 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] p-3.5 shadow-xl backdrop-blur-xl sm:block md:bottom-4">
+      {/* 3D Floating Hover / Focus Info Card (avoids duplicating open desktop Inspector) */}
+      {activeCardNode &&
+        !presentationMode &&
+        (isMobile ||
+          hoveredNodeId !== null ||
+          scope === 'universe' ||
+          rightStudioCollapsed ||
+          rightStudioTab !== 'inspector') && (
+        <div
+          className={`pointer-events-auto absolute bottom-3 left-3 right-3 z-10 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-chrome)] p-3.5 shadow-xl backdrop-blur-xl sm:bottom-20 sm:left-auto sm:right-3 sm:w-72 md:bottom-4 ${
+            focusedNodeId ? 'block' : 'hidden sm:block'
+          }`}
+        >
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <span
@@ -1092,45 +1416,71 @@ export function Canvas3D(): React.ReactElement {
             </div>
           )}
 
-          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--nv-border)] pt-2">
-            <span className="text-[10px] text-[var(--nv-text-subtle)]">
-              {t.canvas3d.hoverClickHint}
-            </span>
-            {scope === 'universe' &&
-            activeCardNode.boardId &&
-            activeCardNode.boardId !== activeBoardId ? (
-              <button
-                type="button"
-                onClick={() => {
-                  const targetBoardId = activeCardNode.boardId!;
-                  setScope('board');
-                  void switchBoard(targetBoardId);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg bg-purple-500/20 px-2 py-1 text-[11px] font-semibold text-purple-300 transition hover:bg-purple-500/30"
-              >
-                <Globe2 className="h-3 w-3" aria-hidden="true" />
-                {isVi ? 'Mở bảng này' : 'Open board'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => selectSingleNode(activeCardNode.id, true)}
-                className="inline-flex items-center gap-1 rounded-lg bg-[var(--nv-muted)] px-2 py-1 text-[11px] font-semibold text-[var(--nv-accent)] transition hover:bg-[var(--nv-hover)]"
-              >
-                <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
-                {t.canvas3d.inspectAction}
-              </button>
-            )}
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--nv-border)] pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                const target = graphRef.current
+                  ?.graphData()
+                  .nodes.find((n) => n.id === activeCardNode.id);
+                if (target) flyCameraToNode(target, 130);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2 py-1 text-[11px] font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
+            >
+              <Focus className="h-3 w-3 text-[var(--nv-accent)]" aria-hidden="true" />
+              {isVi ? 'Bay tới' : 'Focus'}
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              {!readOnlyPreview && (scope === 'board' || activeCardNode.boardId === activeBoardId) && (
+                <button
+                  type="button"
+                  onClick={() => addChildNode(activeCardNode.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2 py-1 text-[11px] font-semibold text-[var(--nv-emerald)] transition hover:bg-emerald-500/20"
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  {isVi ? 'Nhánh con' : 'Child'}
+                </button>
+              )}
+
+              {scope === 'universe' &&
+              activeCardNode.boardId &&
+              activeCardNode.boardId !== activeBoardId ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetBoardId = activeCardNode.boardId!;
+                    setScope('board');
+                    void switchBoard(targetBoardId);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-purple-500/20 px-2 py-1 text-[11px] font-semibold text-purple-300 transition hover:bg-purple-500/30"
+                >
+                  <Globe2 className="h-3 w-3" aria-hidden="true" />
+                  {isVi ? 'Mở bảng này' : 'Open board'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => selectSingleNode(activeCardNode.id, true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--nv-muted)] px-2 py-1 text-[11px] font-semibold text-[var(--nv-accent)] transition hover:bg-[var(--nv-hover)]"
+                >
+                  <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+                  {t.canvas3d.inspectAction}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
 
       <PresentationHud />
 
-      {/* Subtle interaction tip */}
-      <div className="pointer-events-none absolute bottom-3 left-1/2 hidden -translate-x-1/2 rounded-full border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-3.5 py-1 text-[11px] text-[var(--nv-text-muted)] shadow-sm backdrop-blur-md xl:block">
-        {t.canvas3d.hint}
-      </div>
+      {/* Subtle interaction tip (hidden during presentation so HUDs never collide) */}
+      {!presentationMode && (
+        <div className="pointer-events-none absolute bottom-3 left-1/2 hidden -translate-x-1/2 rounded-full border border-[var(--nv-border)] bg-[var(--nv-chrome)] px-3.5 py-1 text-[11px] text-[var(--nv-text-muted)] shadow-sm backdrop-blur-md xl:block">
+          {t.canvas3d.hint}
+        </div>
+      )}
     </div>
   );
 }

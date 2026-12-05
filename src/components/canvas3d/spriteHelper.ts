@@ -80,16 +80,18 @@ export function createTextPillSprite(
       ? 'rgba(15, 23, 42, 0.34)'
       : 'rgba(13, 18, 30, 0.92)'
     : dimmed
-      ? 'rgba(255, 255, 255, 0.44)'
-      : 'rgba(255, 255, 255, 0.95)';
+      ? 'rgba(255, 255, 255, 0.48)'
+      : 'rgba(255, 255, 255, 0.96)';
   ctx.fill();
 
-  ctx.lineWidth = isRoot && !dimmed ? 2.25 : 1.75;
+  ctx.lineWidth = isRoot && !dimmed ? 2.25 : 1.5;
   ctx.strokeStyle = dimmed
     ? isDark
       ? 'rgba(71, 85, 105, 0.28)'
-      : 'rgba(148, 163, 184, 0.35)'
-    : accentColor;
+      : 'rgba(148, 163, 184, 0.38)'
+    : isDark
+      ? accentColor
+      : `${accentColor}cc`;
   ctx.stroke();
 
   if (accentDot) {
@@ -163,7 +165,15 @@ export interface GlossyNodeOptions {
   theme: ThemeScheme;
 }
 
-export function createGlossyNodeObject(options: GlossyNodeOptions): THREE.Group {
+export interface GlossyNodeHandle {
+  group: THREE.Group;
+  coreMesh: THREE.Mesh;
+  coreMat: THREE.MeshPhongMaterial;
+  rings: THREE.Mesh[];
+  haloMesh: THREE.Mesh | null;
+}
+
+export function createGlossyNodeObject(options: GlossyNodeOptions): GlossyNodeHandle {
   const {
     color,
     radius,
@@ -180,19 +190,20 @@ export function createGlossyNodeObject(options: GlossyNodeOptions): THREE.Group 
   const segments = lowPowerGpu ? 10 : 18;
 
   const sphereGeo = new THREE.SphereGeometry(radius, segments, segments);
-  const sphereMat = new THREE.MeshPhongMaterial({
+  const coreMat = new THREE.MeshPhongMaterial({
     color: isDimmed ? (isDark ? '#334155' : '#cbd5e1') : color,
     emissive: isDimmed ? '#000000' : color,
-    emissiveIntensity: isFocused ? 0.42 : isRoot ? 0.28 : 0.16,
-    shininess: 85,
+    emissiveIntensity: isFocused ? 0.42 : isRoot ? 0.28 : isDark ? 0.16 : 0.08,
+    shininess: isDark ? 85 : 95,
     specular: isDark ? '#e2e8f0' : '#ffffff',
-    transparent: isDimmed,
-    opacity: isDimmed ? 0.34 : 0.96,
+    transparent: true,
+    opacity: isDimmed ? 0.32 : 0.96,
   });
-  const coreMesh = new THREE.Mesh(sphereGeo, sphereMat);
+  const coreMesh = new THREE.Mesh(sphereGeo, coreMat);
   group.add(coreMesh);
 
-  if ((isRoot || isHub) && !isDimmed) {
+  const rings: THREE.Mesh[] = [];
+  if (isRoot || isHub) {
     const ringGeo = new THREE.TorusGeometry(
       radius * 1.48,
       Math.max(0.32, radius * 0.065),
@@ -208,7 +219,9 @@ export function createGlossyNodeObject(options: GlossyNodeOptions): THREE.Group 
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.set(Math.PI / 3, Math.PI / 7, 0);
     ring.raycast = NOOP_RAYCAST;
+    ring.visible = !isDimmed;
     group.add(ring);
+    rings.push(ring);
 
     if (isRoot && !lowPowerGpu) {
       const outerGeo = new THREE.TorusGeometry(
@@ -226,20 +239,24 @@ export function createGlossyNodeObject(options: GlossyNodeOptions): THREE.Group 
       const outerRing = new THREE.Mesh(outerGeo, outerMat);
       outerRing.rotation.set(-Math.PI / 3.4, -Math.PI / 6, 0);
       outerRing.raycast = NOOP_RAYCAST;
+      outerRing.visible = !isDimmed;
       group.add(outerRing);
+      rings.push(outerRing);
     }
   }
 
-  if (!lowPowerGpu && (isFocused || isSearchMatch || isRoot)) {
-    const halo = createNodeHalo(
+  let haloMesh: THREE.Mesh | null = null;
+  if (!lowPowerGpu) {
+    haloMesh = createNodeHalo(
       color,
       radius * (isFocused ? 1.95 : 1.55),
-      isFocused ? 0.24 : 0.14,
+      isFocused ? 0.24 : isDark ? 0.14 : 0.09,
     );
-    group.add(halo);
+    haloMesh.visible = !isDimmed && (isFocused || isSearchMatch || isRoot);
+    group.add(haloMesh);
   }
 
-  return group;
+  return { group, coreMesh, coreMat, rings, haloMesh };
 }
 
 export function createAmbientStarfield(
@@ -250,10 +267,10 @@ export function createAmbientStarfield(
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
 
-  const palette =
-    theme === 'dark'
-      ? [new THREE.Color('#38bdf8'), new THREE.Color('#818cf8'), new THREE.Color('#e2e8f0')]
-      : [new THREE.Color('#0284c7'), new THREE.Color('#6366f1'), new THREE.Color('#94a3b8')];
+  const isDark = theme === 'dark';
+  const palette = isDark
+    ? [new THREE.Color('#38bdf8'), new THREE.Color('#818cf8'), new THREE.Color('#e2e8f0')]
+    : [new THREE.Color('#818cf8'), new THREE.Color('#38bdf8'), new THREE.Color('#94a3b8')];
 
   for (let i = 0; i < count; i++) {
     const r = 240 + Math.random() * 520;
@@ -275,10 +292,10 @@ export function createAmbientStarfield(
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
   const material = new THREE.PointsMaterial({
-    size: lowPowerGpu ? 2.1 : 1.7,
+    size: lowPowerGpu ? 2.1 : isDark ? 1.7 : 1.3,
     vertexColors: true,
     transparent: true,
-    opacity: theme === 'dark' ? 0.45 : 0.32,
+    opacity: isDark ? 0.45 : 0.16,
     depthWrite: false,
     sizeAttenuation: true,
   });
@@ -296,7 +313,7 @@ export function createGroupBubbleGroup(color: string, theme: ThemeScheme): THREE
   const sphereMat = new THREE.MeshBasicMaterial({
     color,
     transparent: true,
-    opacity: isDark ? 0.08 : 0.09,
+    opacity: isDark ? 0.08 : 0.095,
     depthWrite: false,
     side: THREE.FrontSide,
   });
@@ -309,7 +326,7 @@ export function createGroupBubbleGroup(color: string, theme: ThemeScheme): THREE
   const ringMat = new THREE.MeshBasicMaterial({
     color,
     transparent: true,
-    opacity: isDark ? 0.28 : 0.34,
+    opacity: isDark ? 0.28 : 0.46,
     depthWrite: false,
   });
   const equator = new THREE.Mesh(ringGeo, ringMat);

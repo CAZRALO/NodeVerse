@@ -61,7 +61,7 @@ export interface GroupData {
   syncStatus?: 'synced' | 'dirty' | 'deleted';
 }
 
-export type LayoutDirection = 'LR' | 'TB';
+export type LayoutDirection = 'LR' | 'TB' | 'BALANCED';
 
 export interface GraphExportPayload {
   version: number;

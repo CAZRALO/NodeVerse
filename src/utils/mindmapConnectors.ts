@@ -396,7 +396,12 @@ export function parseMermaidToGraph(
   mermaidText: string,
   boardId = DEFAULT_BOARD_ID,
 ): { ok: true; payload: { nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] } } | { ok: false; error: string } {
-  const lines = mermaidText
+  const unwrapped = mermaidText
+    .trim()
+    .replace(/^```(?:mermaid)?[ \t]*\r?\n/i, '')
+    .replace(/\r?\n```[ \t]*$/, '');
+
+  const lines = unwrapped
     .split(/\r?\n/)
     .map((l) => l.replace(/\t/g, '  '))
     .filter((l) => l.trim().length > 0 && !l.trim().startsWith('%%'));

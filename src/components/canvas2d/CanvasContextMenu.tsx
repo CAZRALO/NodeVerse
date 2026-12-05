@@ -12,6 +12,7 @@ import {
   GitFork,
   Maximize2,
   Minus,
+  Network,
   Pencil,
   Play,
   Plus,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import type { LayoutDirection } from '../../types/graph';
 
 export type ContextMenuTarget =
   | { kind: 'pane'; x: number; y: number; flowPos: { x: number; y: number } }
@@ -31,6 +33,7 @@ interface CanvasContextMenuProps {
   onClose: () => void;
   onFitView: () => void;
   onOpenAiExpand?: (nodeId: string) => void;
+  onApplyAutoLayout?: (direction: LayoutDirection) => void;
 }
 
 export function CanvasContextMenu({
@@ -38,6 +41,7 @@ export function CanvasContextMenu({
   onClose,
   onFitView,
   onOpenAiExpand,
+  onApplyAutoLayout,
 }: CanvasContextMenuProps): React.ReactElement | null {
   const locale = useSettingsStore((s) => s.locale);
   const isVi = locale === 'vi';
@@ -143,7 +147,20 @@ export function CanvasContextMenu({
               <button
                 type="button"
                 onClick={() => {
-                  applyAutoLayout('LR');
+                  if (onApplyAutoLayout) onApplyAutoLayout('BALANCED');
+                  else applyAutoLayout('BALANCED');
+                  onClose();
+                }}
+                className={itemCls}
+              >
+                <Network className="h-3.5 w-3.5 text-[var(--nv-emerald)]" />
+                {isVi ? 'Mindmap Cân đối 2 bên' : 'Balanced Mindmap'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onApplyAutoLayout) onApplyAutoLayout('LR');
+                  else applyAutoLayout('LR');
                   onClose();
                 }}
                 className={itemCls}
@@ -154,7 +171,8 @@ export function CanvasContextMenu({
               <button
                 type="button"
                 onClick={() => {
-                  applyAutoLayout('TB');
+                  if (onApplyAutoLayout) onApplyAutoLayout('TB');
+                  else applyAutoLayout('TB');
                   onClose();
                 }}
                 className={itemCls}

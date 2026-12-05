@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
-import { NODE_COLOR_PALETTE } from '../../types/graph';
+import { NODE_COLOR_PALETTE, type BoardData } from '../../types/graph';
+import { ConfirmModal } from './ConfirmModal';
 
 export function WorkspaceSwitcher(): React.ReactElement {
   const locale = useSettingsStore((s) => s.locale);
@@ -26,7 +27,7 @@ export function WorkspaceSwitcher(): React.ReactElement {
   const updateBoard = useGraphStore((s) => s.updateBoard);
   const duplicateBoard = useGraphStore((s) => s.duplicateBoard);
   const deleteBoard = useGraphStore((s) => s.deleteBoard);
-  const setViewMode = useGraphStore((s) => s.setViewMode);
+  const openUniverse3D = useGraphStore((s) => s.openUniverse3D);
 
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -34,6 +35,7 @@ export function WorkspaceSwitcher(): React.ReactElement {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [search, setSearch] = useState('');
+  const [pendingDeleteBoard, setPendingDeleteBoard] = useState<BoardData | null>(null);
   const popRef = useRef<HTMLDivElement>(null);
 
   const activeBoard = boards.find((b) => b.id === activeBoardId) ?? boards[0];
@@ -240,7 +242,8 @@ export function WorkspaceSwitcher(): React.ReactElement {
                       <button
                         type="button"
                         onClick={() => {
-                          void deleteBoard(board.id);
+                          setOpen(false);
+                          setPendingDeleteBoard(board);
                         }}
                         title={isVi ? 'Xóa bảng' : 'Delete board'}
                         className="rounded-lg p-1 text-rose-500 hover:bg-rose-500/15"
@@ -258,8 +261,7 @@ export function WorkspaceSwitcher(): React.ReactElement {
             <button
               type="button"
               onClick={() => {
-                setViewMode('3d');
-                window.dispatchEvent(new CustomEvent('nv-open-universe-3d'));
+                openUniverse3D();
                 setOpen(false);
               }}
               className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-purple-500/40 bg-purple-500/12 px-3 py-1.5 text-xs font-semibold text-purple-400 transition hover:bg-purple-500/20"
@@ -270,6 +272,26 @@ export function WorkspaceSwitcher(): React.ReactElement {
           )}
         </div>
       )}
+      <ConfirmModal
+        open={Boolean(pendingDeleteBoard)}
+        title={isVi ? 'Xóa không gian làm việc?' : 'Delete workspace?'}
+        description={
+          pendingDeleteBoard
+            ? isVi
+              ? `Bạn có chắc muốn xóa bảng "${pendingDeleteBoard.name}" cùng toàn bộ các node, liên kết và nhóm bên trong? Hành động này không thể hoàn tác.`
+              : `Are you sure you want to delete "${pendingDeleteBoard.name}" along with all its nodes, edges, and groups? This action cannot be undone.`
+            : ''
+        }
+        confirmLabel={isVi ? 'Xóa bảng' : 'Delete board'}
+        cancelLabel={isVi ? 'Giữ lại' : 'Keep'}
+        onCancel={() => setPendingDeleteBoard(null)}
+        onConfirm={() => {
+          if (pendingDeleteBoard) {
+            void deleteBoard(pendingDeleteBoard.id);
+          }
+          setPendingDeleteBoard(null);
+        }}
+      />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Copy,
   Download,
@@ -65,19 +66,33 @@ export function ExportImportModal({
   const [importMode, setImportMode] = useState<'new-board' | 'merge' | 'replace'>('new-board');
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
   const [exportingPng, setExportingPng] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const downloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (downloadTimerRef.current) clearTimeout(downloadTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    setConfirmReplace(false);
+  }, [open, importMode, importFormat, textInput]);
 
   const markCopied = (key: string) => {
     setCopiedKey(key);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const markDownloaded = (key: string) => {
+    setDownloadedKey(key);
+    if (downloadTimerRef.current) clearTimeout(downloadTimerRef.current);
+    downloadTimerRef.current = setTimeout(() => setDownloadedKey(null), 1800);
   };
 
   const handleCopyText = async (key: string, text: string) => {
@@ -97,6 +112,7 @@ export function ExportImportModal({
         theme: resolvedTheme,
         title: activeBoard?.name,
       });
+      markDownloaded('png');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'PNG export failed');
     } finally {
@@ -114,8 +130,16 @@ export function ExportImportModal({
     }
     const text = await file.text();
     const lower = file.name.toLowerCase();
-    if (lower.endsWith('.opml') || lower.endsWith('.xml')) {
+    if (lower.endsWith('.opml')) {
       setImportFormat('opml');
+    } else if (lower.endsWith('.xml')) {
+      if (/<map[\s>]/i.test(text)) {
+        setImportFormat('freemind');
+      } else if (/<opml[\s>]/i.test(text)) {
+        setImportFormat('opml');
+      } else {
+        setImportFormat('auto');
+      }
     } else if (lower.endsWith('.mm')) {
       setImportFormat('freemind');
     } else if (lower.endsWith('.mmd') || lower.endsWith('.mermaid')) {
@@ -137,13 +161,14 @@ export function ExportImportModal({
     const detectedFormat =
       importFormat !== 'auto'
         ? importFormat
-        : trimmed.startsWith('{') || trimmed.startsWith('[')
+        : trimmed.startsWith('{') || /^\[\s*\{/.test(trimmed)
           ? 'json'
           : /<opml[\s>]/i.test(trimmed)
             ? 'opml'
             : /<map[\s>]/i.test(trimmed)
               ? 'freemind'
-              : /^(mindmap|flowchart|graph)\b/im.test(trimmed)
+              : /^(mindmap|flowchart|graph)\b/im.test(trimmed) ||
+                  /^```(?:mermaid)?[ \t]*\r?\n\s*(mindmap|flowchart|graph)\b/im.test(trimmed)
                 ? 'mermaid'
                 : 'markdown';
 
@@ -166,11 +191,17 @@ export function ExportImportModal({
       return;
     }
 
+    if (importMode === 'replace' && nodes.length > 0 && !confirmReplace) {
+      setConfirmReplace(true);
+      return;
+    }
+
     await importGraph(
       parsed.payload,
       importMode,
       importMode === 'new-board' ? parsed.payload.nodes[0]?.title : undefined,
     );
+    setConfirmReplace(false);
     setTextInput('');
     onClose();
   };
@@ -195,10 +226,17 @@ export function ExportImportModal({
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
             <button
               type="button"
-              onClick={() => downloadGraphJson(nodes, edges, groups)}
+              onClick={() => {
+                downloadGraphJson(nodes, edges, groups);
+                markDownloaded('json');
+              }}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600"
             >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              {downloadedKey === 'json' ? (
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
               JSON
             </button>
 
@@ -208,59 +246,94 @@ export function ExportImportModal({
               disabled={exportingPng}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-sky-600 disabled:opacity-50"
             >
-              <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              {downloadedKey === 'png' ? (
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
               {exportingPng ? 'PNG...' : 'PNG (2x HD)'}
             </button>
 
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
                 downloadGraphSvg(nodes, edges, groups, {
                   theme: resolvedTheme,
                   title: activeBoard?.name,
-                })
-              }
+                });
+                markDownloaded('svg');
+              }}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
             >
-              <FileImage className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
+              {downloadedKey === 'svg' ? (
+                <Check className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+              ) : (
+                <FileImage className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
+              )}
               SVG Vector
             </button>
 
             <button
               type="button"
-              onClick={() =>
-                downloadGraphMarkdown(nodes, edges, groups, activeBoard?.name ?? 'NodeVerse')
-              }
+              onClick={() => {
+                downloadGraphMarkdown(nodes, edges, groups, activeBoard?.name ?? 'NodeVerse');
+                markDownloaded('md');
+              }}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
             >
-              <FileText className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+              {downloadedKey === 'md' ? (
+                <Check className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+              ) : (
+                <FileText className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+              )}
               Markdown (.md)
             </button>
 
             <button
               type="button"
-              onClick={() => downloadGraphMermaid(nodes, edges, groups)}
+              onClick={() => {
+                downloadGraphMermaid(nodes, edges, groups);
+                markDownloaded('mmd');
+              }}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
             >
-              <FileCode2 className="h-3.5 w-3.5 text-purple-400" aria-hidden="true" />
+              {downloadedKey === 'mmd' ? (
+                <Check className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+              ) : (
+                <FileCode2 className="h-3.5 w-3.5 text-purple-400" aria-hidden="true" />
+              )}
               Mermaid (.mmd)
             </button>
 
             <button
               type="button"
-              onClick={() => downloadGraphOpml(nodes, edges, activeBoard?.name ?? 'NodeVerse')}
+              onClick={() => {
+                downloadGraphOpml(nodes, edges, activeBoard?.name ?? 'NodeVerse');
+                markDownloaded('opml');
+              }}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
             >
-              <FileCode2 className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+              {downloadedKey === 'opml' ? (
+                <Check className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+              ) : (
+                <FileCode2 className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+              )}
               OPML (XMind / MindNode)
             </button>
 
             <button
               type="button"
-              onClick={() => downloadGraphFreeMind(nodes, edges, activeBoard?.name ?? 'NodeVerse')}
+              onClick={() => {
+                downloadGraphFreeMind(nodes, edges, activeBoard?.name ?? 'NodeVerse');
+                markDownloaded('mm');
+              }}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs font-medium text-[var(--nv-text)] transition hover:bg-[var(--nv-hover)]"
             >
-              <FileCode2 className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+              {downloadedKey === 'mm' ? (
+                <Check className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
+              ) : (
+                <FileCode2 className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+              )}
               FreeMind (.mm)
             </button>
 
@@ -447,12 +520,39 @@ export function ExportImportModal({
               type="button"
               onClick={handleImport}
               disabled={!textInput.trim()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-40"
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                confirmReplace ? 'bg-rose-500 hover:bg-rose-600' : 'bg-sky-500 hover:bg-sky-600'
+              }`}
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              {t.exportModal.importBtn}
+              {confirmReplace
+                ? isVi
+                  ? 'Xác nhận ghi đè'
+                  : 'Confirm Replace'
+                : t.exportModal.importBtn}
             </button>
           </div>
+
+          {confirmReplace && (
+            <div
+              role="alert"
+              className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-500"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {isVi
+                  ? `Thao tác này sẽ thay thế toàn bộ ${nodes.length} node hiện tại trong bảng "${activeBoard?.name ?? 'Board'}". Nhấn "Xác nhận ghi đè" để tiếp tục.`
+                  : `This will replace all ${nodes.length} current nodes in "${activeBoard?.name ?? 'Board'}". Click "Confirm Replace" to continue.`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setConfirmReplace(false)}
+                className="rounded-lg border border-rose-500/40 px-2.5 py-1 text-[11px] font-semibold hover:bg-rose-500/15"
+              >
+                {isVi ? 'Hủy' : 'Cancel'}
+              </button>
+            </div>
+          )}
 
           {error && (
             <p role="alert" className="mt-2 rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-500">

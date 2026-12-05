@@ -8,6 +8,7 @@ interface NativeModalProps {
   title: string;
   children: React.ReactNode;
   maxWidthClass?: string;
+  autoFocusClose?: boolean;
 }
 
 let supportsDisplayTransition: boolean | undefined;
@@ -67,6 +68,7 @@ export function NativeModal({
   title,
   children,
   maxWidthClass = 'max-w-xl',
+  autoFocusClose = true,
 }: NativeModalProps): React.ReactElement {
   const t = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -163,7 +165,7 @@ export function NativeModal({
         </h1>
         <button
           type="button"
-          autoFocus
+          autoFocus={autoFocusClose}
           onClick={requestAnimatedClose}
           aria-label={t.modal.closeAria}
           className="nv-ghost-btn flex h-8 w-8 items-center justify-center rounded-xl"

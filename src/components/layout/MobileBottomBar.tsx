@@ -1,28 +1,37 @@
-import React, { useRef } from 'react';
+import React, { useCallback, useRef } from 'react';
+import { useReactFlow } from '@xyflow/react';
 import {
-  AlignHorizontalSpaceAround,
   FolderPlus,
+  GitFork,
   Lasso,
+  Network,
   Plus,
   SlidersHorizontal,
   Undo2,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
+import { useSettingsStore } from '../../store/useSettingsStore';
+import type { LayoutDirection } from '../../types/graph';
 import { useAddNodeAtCenter } from '../../utils/useAddNodeAtCenter';
 import { useToolbarRoving } from '../../utils/useToolbarRoving';
 
 export function MobileBottomBar(): React.ReactElement {
   const t = useI18n();
+  const isVi = useSettingsStore((s) => s.locale) === 'vi';
+  const preferredLayoutDirection = useSettingsStore((s) => s.preferredLayoutDirection);
   const toolbarRef = useRef<HTMLDivElement>(null);
   useToolbarRoving(toolbarRef);
+  const { getNodes } = useReactFlow();
 
   const viewMode = useGraphStore((s) => s.viewMode);
   const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
   const lassoMode = useGraphStore((s) => s.lassoMode);
   const inspectorOpen = useGraphStore((s) => s.inspectorOpen);
-  const canUndo = useGraphStore((s) => s.past.length > 0);
+  const readOnlyPreview = useGraphStore((s) => s.readOnlyPreview);
+  const canUndo = useGraphStore((s) => s.past.length > 0 && !s.readOnlyPreview);
 
+  const addChildNode = useGraphStore((s) => s.addChildNode);
   const setLassoMode = useGraphStore((s) => s.setLassoMode);
   const createGroupFromSelection = useGraphStore((s) => s.createGroupFromSelection);
   const applyAutoLayout = useGraphStore((s) => s.applyAutoLayout);
@@ -30,8 +39,27 @@ export function MobileBottomBar(): React.ReactElement {
   const undo = useGraphStore((s) => s.undo);
   const handleQuickAdd = useAddNodeAtCenter();
 
-  const canGroup = selectedNodeIds.length >= 2;
+  const isReadOnly = Boolean(readOnlyPreview);
+  const canAddChild = selectedNodeIds.length === 1 && !isReadOnly;
+  const canGroup = selectedNodeIds.length >= 2 && !isReadOnly;
   const is2D = viewMode === '2d';
+  const canLayout = is2D && !isReadOnly;
+
+  const handleMobileCycleLayout = useCallback(() => {
+    if (!canLayout) return;
+    const order: LayoutDirection[] = ['BALANCED', 'LR', 'TB'];
+    const idx = order.indexOf(preferredLayoutDirection);
+    const nextDir = order[(idx + 1) % order.length] ?? 'BALANCED';
+    const measuredMap = new Map<string, { width: number; height: number }>();
+    for (const fn of getNodes()) {
+      const w = fn.measured?.width;
+      const h = fn.measured?.height;
+      if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
+        measuredMap.set(fn.id, { width: w, height: h });
+      }
+    }
+    applyAutoLayout(nextDir, measuredMap.size > 0 ? measuredMap : undefined);
+  }, [canLayout, preferredLayoutDirection, getNodes, applyAutoLayout]);
 
   return (
     <nav
@@ -47,9 +75,12 @@ export function MobileBottomBar(): React.ReactElement {
       >
         <button
           type="button"
-          onClick={handleQuickAdd}
+          aria-disabled={isReadOnly}
+          onClick={() => {
+            if (!isReadOnly) handleQuickAdd();
+          }}
           aria-label={t.toolbar.addNode}
-          className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-[var(--nv-emerald)] active:bg-[var(--nv-hover)]"
+          className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-[var(--nv-emerald)] active:bg-[var(--nv-hover)] aria-disabled:opacity-40"
         >
           <Plus className="h-5 w-5" aria-hidden="true" />
           <span>{t.toolbar.addNodeMobileShort}</span>
@@ -70,27 +101,41 @@ export function MobileBottomBar(): React.ReactElement {
           <span>{t.toolbar.lassoShort}</span>
         </button>
 
-        <button
-          type="button"
-          aria-disabled={!canGroup}
-          onClick={() => {
-            if (!canGroup) return;
-            createGroupFromSelection(selectedNodeIds);
-          }}
-          aria-label={t.toolbar.groupSelected}
-          className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-[var(--nv-text-muted)] active:bg-[var(--nv-hover)]"
-        >
-          <FolderPlus className="h-5 w-5" aria-hidden="true" />
-          <span>{t.toolbar.groupShort}</span>
-        </button>
+        {canGroup ? (
+          <button
+            type="button"
+            onClick={() => createGroupFromSelection(selectedNodeIds)}
+            aria-label={t.toolbar.groupSelected}
+            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-[var(--nv-emerald)] active:bg-[var(--nv-hover)]"
+          >
+            <FolderPlus className="h-5 w-5" aria-hidden="true" />
+            <span>{t.toolbar.groupShort}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-disabled={!canAddChild}
+            onClick={() => {
+              if (!canAddChild) return;
+              addChildNode(selectedNodeIds[0]);
+            }}
+            aria-label={t.toolbar.addChild}
+            title={t.toolbar.addChildTooltip}
+            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-[var(--nv-text-muted)] active:bg-[var(--nv-hover)]"
+          >
+            <GitFork className="h-5 w-5" aria-hidden="true" />
+            <span>{isVi ? 'Nhánh con' : 'Child'}</span>
+          </button>
+        )}
 
         <button
           type="button"
-          onClick={() => applyAutoLayout('LR')}
+          aria-disabled={!canLayout}
+          onClick={handleMobileCycleLayout}
           aria-label={t.toolbar.layoutLr}
-          className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-[var(--nv-text-muted)] active:bg-[var(--nv-hover)]"
+          className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-[var(--nv-text-muted)] active:bg-[var(--nv-hover)] aria-disabled:opacity-40"
         >
-          <AlignHorizontalSpaceAround className="h-5 w-5" aria-hidden="true" />
+          <Network className="h-5 w-5" aria-hidden="true" />
           <span>{t.toolbar.layoutShort}</span>
         </button>
 

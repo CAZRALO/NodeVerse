@@ -1,27 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
-  Cloud,
   Eye,
   EyeOff,
-  HardDrive,
-  KeyRound,
   LogIn,
   LogOut,
   Save,
   ShieldCheck,
-  User as UserIcon,
   UserPlus,
 } from 'lucide-react';
-import {
-  DEFAULT_ADMIN_EMAIL,
-  DEFAULT_ADMIN_HANDLE,
-  DEFAULT_ADMIN_ID,
-  DEFAULT_ADMIN_PASSWORD,
-} from '../../db/authService';
+import { DEFAULT_ADMIN_ID } from '../../db/authService';
 import { useI18n } from '../../i18n/translations';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useCommunityStore } from '../../store/useCommunityStore';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import { useSyncStore } from '../../store/useSyncStore';
 import { canManageUserRoles } from '../../types/community';
 import { NODE_COLOR_PALETTE } from '../../types/graph';
@@ -30,17 +22,15 @@ import { NativeModal } from './NativeModal';
 interface AuthModalProps {
   open: boolean;
   onClose: () => void;
-  onOpenSync?: () => void;
 }
 
 export function AuthModal({
   open,
   onClose,
-  onOpenSync,
 }: AuthModalProps): React.ReactElement {
   const t = useI18n();
+  const isVi = useSettingsStore((s) => s.locale) === 'vi';
   const user = useAuthStore((s) => s.user);
-  const role = useAuthStore((s) => s.role);
   const directory = useAuthStore((s) => s.directory);
   const loading = useAuthStore((s) => s.loading);
   const login = useAuthStore((s) => s.login);
@@ -107,6 +97,8 @@ export function AuthModal({
         return t.authModal.errCannotDemotePrimary;
       case 'CANNOT_DEMOTE_SELF':
         return t.authModal.errCannotDemoteSelf;
+      case 'USER_NOT_FOUND':
+        return isVi ? 'Không tìm thấy tài khoản.' : 'Account not found.';
       default:
         if (lower.includes('invalid login credentials')) return t.authModal.errInvalidCredentials;
         if (lower.includes('email not confirmed')) return t.authModal.errEmailNotConfirmed;
@@ -183,36 +175,6 @@ export function AuthModal({
       title={user ? t.authModal.titleProfile : t.authModal.titleSignedOut}
     >
       <div className="space-y-4">
-        {/* Auth Backend Mode Banner */}
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-muted)] px-3.5 py-2.5">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nv-text)]">
-              {hasCloud ? (
-                <Cloud className="h-3.5 w-3.5 text-[var(--nv-emerald)]" aria-hidden="true" />
-              ) : (
-                <HardDrive className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
-              )}
-              <span>{hasCloud ? t.authModal.modeCloudBadge : t.authModal.modeLocalBadge}</span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-[var(--nv-text-muted)]">
-              {hasCloud ? t.authModal.modeCloudDesc : t.authModal.modeLocalDesc}
-            </p>
-          </div>
-
-          {!hasCloud && onOpenSync && (
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenSync();
-              }}
-              className="shrink-0 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--nv-accent)] transition hover:bg-[var(--nv-hover)]"
-            >
-              {t.authModal.openSyncConfigBtn}
-            </button>
-          )}
-        </div>
-
         {statusMsg && (
           <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
             <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -231,22 +193,6 @@ export function AuthModal({
 
         {!user ? (
           <>
-            {/* Guest role notice */}
-            <div className="rounded-2xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3.5 py-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nv-text)]">
-                  <UserIcon className="h-3.5 w-3.5 text-[var(--nv-text-muted)]" aria-hidden="true" />
-                  <span>{t.authModal.guestModeTitle}</span>
-                </div>
-                <span className="rounded-full border border-[var(--nv-border)] bg-[var(--nv-muted)] px-2 py-0.5 text-[10px] font-semibold uppercase text-[var(--nv-text-muted)]">
-                  {role}
-                </span>
-              </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
-                {t.authModal.guestModeDesc}
-              </p>
-            </div>
-
             <div className="grid grid-cols-2 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-1">
               <button
                 type="button"
@@ -280,14 +226,14 @@ export function AuthModal({
               <form onSubmit={handleLoginSubmit} className="space-y-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--nv-text-muted)]">
-                    {t.authModal.identifierLabel}
+                    {hasCloud ? 'Email' : t.authModal.identifierLabel}
                   </label>
                   <input
-                    type="text"
+                    type={hasCloud ? 'email' : 'text'}
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder={t.authModal.identifierPlaceholder}
+                    placeholder={hasCloud ? 'you@example.com' : t.authModal.identifierPlaceholder}
                     className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
                   />
                 </div>
@@ -308,7 +254,7 @@ export function AuthModal({
                     <button
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
-                      aria-label="Toggle password visibility"
+                      aria-label={isVi ? 'Hiện/ẩn mật khẩu' : 'Toggle password visibility'}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
                     >
                       {showPassword ? (
@@ -328,39 +274,6 @@ export function AuthModal({
                   <LogIn className="h-4 w-4" aria-hidden="true" />
                   {t.authModal.loginBtn}
                 </button>
-
-                {!hasCloud && (
-                  <div className="rounded-2xl border border-indigo-500/30 bg-indigo-500/10 p-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nv-text)]">
-                          <KeyRound className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />
-                          <span>{t.authModal.presetAdminTitle}</span>
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-[var(--nv-text-muted)]">
-                          {t.authModal.presetAdminDesc}
-                        </p>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[var(--nv-text)]">
-                          <span>@{DEFAULT_ADMIN_HANDLE}</span>
-                          <span className="text-[var(--nv-text-muted)]">({DEFAULT_ADMIN_EMAIL})</span>
-                          <span>
-                            PW: <strong>{DEFAULT_ADMIN_PASSWORD}</strong>
-                          </span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIdentifier(`@${DEFAULT_ADMIN_HANDLE}`);
-                          setPassword(DEFAULT_ADMIN_PASSWORD);
-                        }}
-                        className="shrink-0 rounded-xl border border-indigo-500/40 bg-[var(--nv-surface)] px-2.5 py-1.5 text-[11px] font-semibold text-indigo-500 transition hover:bg-[var(--nv-hover)]"
-                      >
-                        {t.authModal.presetAdminFillBtn}
-                      </button>
-                    </div>
-                  </div>
-                )}
               </form>
             ) : (
               <form onSubmit={handleRegisterSubmit} className="space-y-3">
@@ -411,15 +324,29 @@ export function AuthModal({
                     <label className="mb-1 block text-xs font-medium text-[var(--nv-text-muted)]">
                       {t.authModal.passwordLabel}
                     </label>
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={t.authModal.passwordPlaceholder}
-                      className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-2 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={t.authModal.passwordPlaceholder}
+                        className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] py-2 pl-3 pr-9 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={isVi ? 'Hiện/ẩn mật khẩu' : 'Toggle password visibility'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--nv-text-muted)]">
@@ -484,20 +411,6 @@ export function AuthModal({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="truncate text-sm font-bold text-[var(--nv-text)]">
                     {user.displayName}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      user.role === 'admin'
-                        ? 'bg-indigo-500/15 text-indigo-500'
-                        : 'border border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-accent)]'
-                    }`}
-                  >
-                    {user.role === 'admin' ? (
-                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                    ) : (
-                      <UserIcon className="h-3 w-3" aria-hidden="true" />
-                    )}
-                    {t.authModal.roles[user.role]}
                   </span>
                 </div>
                 <div className="truncate font-mono text-xs text-[var(--nv-accent)]">
@@ -646,7 +559,7 @@ export function AuthModal({
                                     : 'bg-[var(--nv-muted)] text-[var(--nv-text-muted)]'
                                 }`}
                               >
-                                {acct.role}
+                                {t.authModal.roles[acct.role]}
                               </span>
                             </div>
                             <div className="truncate font-mono text-[10px] text-[var(--nv-text-subtle)]">

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   FolderKanban,
   Info,
@@ -36,6 +36,8 @@ export function InspectorPanel({
   const isVi = useSettingsStore((s) => s.locale) === 'vi';
   const rightStudioTab = useSettingsStore((s) => s.rightStudioTab);
   const setRightStudioTab = useSettingsStore((s) => s.setRightStudioTab);
+  const desktopCollapsed = useSettingsStore((s) => s.rightStudioCollapsed);
+  const setDesktopCollapsed = useSettingsStore((s) => s.setRightStudioCollapsed);
   const nodes = useGraphStore((s) => s.nodes);
   const edges = useGraphStore((s) => s.edges);
   const groups = useGraphStore((s) => s.groups);
@@ -47,13 +49,44 @@ export function InspectorPanel({
   const createGroupFromSelection = useGraphStore((s) => s.createGroupFromSelection);
 
   const { isDesktop, isMobile } = useMediaQuery();
-  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const prevInspectorOpenRef = useRef(inspectorOpen);
+  const prevAiTriggerTickRef = useRef(aiTriggerTick);
+  const selectionKey = `${selectedNodeIds.join(',')}|${selectedEdgeId ?? ''}|${selectedGroupId ?? ''}`;
+  const prevSelectionKeyRef = useRef(selectionKey);
 
   useEffect(() => {
-    if (aiTriggerTick > 0) {
+    const aiTriggeredNow = aiTriggerTick > 0 && aiTriggerTick !== prevAiTriggerTickRef.current;
+    prevAiTriggerTickRef.current = aiTriggerTick;
+
+    if (aiTriggeredNow) {
       setDesktopCollapsed(false);
     }
-  }, [aiTriggerTick]);
+
+    if (selectionKey !== prevSelectionKeyRef.current) {
+      prevSelectionKeyRef.current = selectionKey;
+      const hasAnyTarget =
+        selectedNodeIds.length > 0 || Boolean(selectedEdgeId) || Boolean(selectedGroupId);
+      if (hasAnyTarget && !aiTriggeredNow) {
+        setRightStudioTab('inspector');
+      }
+    }
+  }, [
+    aiTriggerTick,
+    selectionKey,
+    selectedNodeIds.length,
+    selectedEdgeId,
+    selectedGroupId,
+    setDesktopCollapsed,
+    setRightStudioTab,
+  ]);
+
+  useEffect(() => {
+    const wasOpen = prevInspectorOpenRef.current;
+    prevInspectorOpenRef.current = inspectorOpen;
+    if (isDesktop && inspectorOpen && !wasOpen) {
+      setDesktopCollapsed(false);
+    }
+  }, [isDesktop, inspectorOpen, setDesktopCollapsed]);
 
   useEffect(() => {
     if (isDesktop || !inspectorOpen) return;
@@ -254,19 +287,29 @@ export function InspectorPanel({
       </div>
     );
 
+  const collapsedPillLabel =
+    selectedNode?.title ??
+    selectedGroup?.name ??
+    (selectedEdge
+      ? selectedEdge.label?.trim() || t.inspector.edgeHeader
+      : headerTitle);
+
   // Desktop: collapsible docked right Studio panel (Inspector + AI Studio)
   if (isDesktop) {
     if (desktopCollapsed) {
       return (
         <button
           type="button"
-          onClick={() => setDesktopCollapsed(false)}
+          onClick={() => {
+            setDesktopCollapsed(false);
+            setInspectorOpen(true);
+          }}
           title={isVi ? 'Mở bảng Studio' : 'Expand studio panel'}
           aria-label={isVi ? 'Mở bảng Studio' : 'Expand studio panel'}
-          className="nv-pill-dock nv-pop-in absolute right-3 top-3 z-20 inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-[var(--nv-text)] transition hover:border-[var(--nv-accent)]"
+          className="nv-pill-dock nv-pop-in absolute right-3 top-3 z-20 inline-flex h-9 max-w-[220px] items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-[var(--nv-text)] transition hover:border-[var(--nv-accent)]"
         >
-          <PanelRightOpen className="h-4 w-4 text-[var(--nv-accent)]" aria-hidden="true" />
-          <span>{headerTitle}</span>
+          <PanelRightOpen className="h-4 w-4 shrink-0 text-[var(--nv-accent)]" aria-hidden="true" />
+          <span className="truncate">{collapsedPillLabel}</span>
         </button>
       );
     }
@@ -291,7 +334,10 @@ export function InspectorPanel({
           </div>
           <button
             type="button"
-            onClick={() => setDesktopCollapsed(true)}
+            onClick={() => {
+              setDesktopCollapsed(true);
+              setInspectorOpen(false);
+            }}
             title={isVi ? 'Thu gọn bảng Studio' : 'Collapse studio panel'}
             aria-label={isVi ? 'Thu gọn bảng Studio' : 'Collapse studio panel'}
             className="nv-ghost-btn flex h-6 w-6 shrink-0 items-center justify-center rounded-lg"

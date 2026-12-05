@@ -21,8 +21,11 @@ import {
   CornerDownRight,
   Crosshair,
   Eye,
+  GitFork,
   GraduationCap,
   Grid3X3,
+  LayoutGrid,
+  Minimize2,
   RotateCcw,
   Shield,
   Spline,
@@ -32,15 +35,21 @@ import {
 import { useI18n } from '../../i18n/translations';
 import { useGraphStore } from '../../store/useGraphStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
-import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH } from '../../types/graph';
+import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH, type LayoutDirection } from '../../types/graph';
 import {
   computeHiddenBySubtreeCollapse,
   computeNodeHierarchyMeta,
   computeSmartHandles,
+  findNextTreeNavigationNode,
   pointInPolygon,
+  type TreeArrowKey,
 } from '../../utils/graphGeometry';
 import { useMediaQuery } from '../../utils/useMediaQuery';
-import { FOCUS_NODE_2D_EVENT } from '../../utils/nodeNavigation';
+import {
+  ENSURE_NODE_VISIBLE_2D_EVENT,
+  FOCUS_NODE_2D_EVENT,
+  ensureNodeVisible2D,
+} from '../../utils/nodeNavigation';
 import { PresentationHud } from '../ui/PresentationHud';
 import { CanvasContextMenu, type ContextMenuTarget } from './CanvasContextMenu';
 import { GroupNode, type GroupFlowNode } from './GroupNode';
@@ -88,8 +97,13 @@ export function Canvas2D({
   const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
   const edgeCurveStyle = useSettingsStore((s) => s.edgeCurveStyle);
   const canvasGridStyle = useSettingsStore((s) => s.canvasGridStyle);
+  const nodeDensity = useSettingsStore((s) => s.nodeDensity);
+  const mindmapStyle = useSettingsStore((s) => s.mindmapStyle);
+  const preferredLayoutDirection = useSettingsStore((s) => s.preferredLayoutDirection);
   const toggleEdgeCurveStyle = useSettingsStore((s) => s.toggleEdgeCurveStyle);
   const cycleCanvasGridStyle = useSettingsStore((s) => s.cycleCanvasGridStyle);
+  const toggleNodeDensity = useSettingsStore((s) => s.toggleNodeDensity);
+  const toggleMindmapStyle = useSettingsStore((s) => s.toggleMindmapStyle);
   const nodes = useGraphStore((s) => s.nodes);
   const edges = useGraphStore((s) => s.edges);
   const groups = useGraphStore((s) => s.groups);
@@ -112,6 +126,8 @@ export function Canvas2D({
   const addNode = useGraphStore((s) => s.addNode);
   const addChildNode = useGraphStore((s) => s.addChildNode);
   const addSiblingNode = useGraphStore((s) => s.addSiblingNode);
+  const reparentNode = useGraphStore((s) => s.reparentNode);
+  const toggleSubtreeCollapse = useGraphStore((s) => s.toggleSubtreeCollapse);
   const moveNodes = useGraphStore((s) => s.moveNodes);
   const commitNodePositions = useGraphStore((s) => s.commitNodePositions);
   const captureDragSnapshot = useGraphStore((s) => s.captureDragSnapshot);
@@ -141,16 +157,21 @@ export function Canvas2D({
   const toggleRevealStudyNode = useGraphStore((s) => s.toggleRevealStudyNode);
   const revealAllStudyNodes = useGraphStore((s) => s.revealAllStudyNodes);
   const resetStudyReveal = useGraphStore((s) => s.resetStudyReveal);
+  const applyAutoLayout = useGraphStore((s) => s.applyAutoLayout);
   const announce = useGraphStore((s) => s.announce);
 
-  const { screenToFlowPosition, fitView, setCenter } = useReactFlow();
-  const { isMobile } = useMediaQuery();
+  const { screenToFlowPosition, fitView, setCenter, getViewport, getNodes, zoomIn, zoomOut } = useReactFlow();
+  const { isDesktop, isMobile } = useMediaQuery();
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const tagPopoverRef = useRef<HTMLDivElement>(null);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }>>([]);
   const [focusNeighborhood, setFocusNeighborhood] = useState(false);
+  const [tagMenuOpen, setTagMenuOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
+  const [dropTargetNodeId, setDropTargetNodeId] = useState<string | null>(null);
+  const dropTargetRef = useRef<string | null>(null);
   const lassoPointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const isDrawingLassoRef = useRef(false);
 
@@ -193,6 +214,70 @@ export function Canvas2D({
     window.addEventListener(FOCUS_NODE_2D_EVENT, onFocusEvt);
     return () => window.removeEventListener(FOCUS_NODE_2D_EVENT, onFocusEvt);
   }, [viewMode, setCenter]);
+
+  // Gently pan only if a newly created node falls outside the comfortable viewport area
+  useEffect(() => {
+    if (viewMode !== '2d') return;
+    const onEnsureEvt = (e: Event) => {
+      const nodeId = (e as CustomEvent<{ nodeId?: string }>).detail?.nodeId;
+      if (!nodeId || !containerRef.current) return;
+      const target = useGraphStore.getState().nodes.find((n) => n.id === nodeId);
+      if (!target) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      const vp = getViewport();
+      const screenX = target.position2D.x * vp.zoom + vp.x;
+      const screenY = target.position2D.y * vp.zoom + vp.y;
+      const nodeW = DEFAULT_NODE_WIDTH * vp.zoom;
+      const nodeH = DEFAULT_NODE_HEIGHT * vp.zoom;
+      const outOfBounds =
+        screenX < 36 ||
+        screenY < 56 ||
+        screenX + nodeW > rect.width - 36 ||
+        screenY + nodeH > rect.height - 64;
+      if (outOfBounds) {
+        void setCenter(
+          target.position2D.x + DEFAULT_NODE_WIDTH / 2,
+          target.position2D.y + DEFAULT_NODE_HEIGHT / 2,
+          { zoom: vp.zoom, duration: 280 },
+        );
+      }
+    };
+    window.addEventListener(ENSURE_NODE_VISIBLE_2D_EVENT, onEnsureEvt);
+    return () => window.removeEventListener(ENSURE_NODE_VISIBLE_2D_EVENT, onEnsureEvt);
+  }, [viewMode, getViewport, setCenter]);
+
+  useEffect(() => {
+    if (!tagMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (tagPopoverRef.current && !tagPopoverRef.current.contains(e.target as Node)) {
+        setTagMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTagMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [tagMenuOpen]);
+
+  const handleApplyMeasuredLayout = useCallback(
+    (dir: LayoutDirection) => {
+      const measuredMap = new Map<string, { width: number; height: number }>();
+      for (const fn of getNodes()) {
+        const w = fn.measured?.width;
+        const h = fn.measured?.height;
+        if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
+          measuredMap.set(fn.id, { width: w, height: h });
+        }
+      }
+      applyAutoLayout(dir, measuredMap.size > 0 ? measuredMap : undefined);
+    },
+    [getNodes, applyAutoLayout],
+  );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const revealedStudySet = useMemo(() => new Set(revealedStudyNodeIds), [revealedStudyNodeIds]);
@@ -329,6 +414,7 @@ export function Canvas2D({
             hiddenDescendantCount: subtreeHiddenCounts.get(node.id) ?? 0,
             singleSelected: singleSelectedId === node.id,
             isFocusTarget: focusActive && singleSelectedId === node.id,
+            isDropTarget: dropTargetNodeId === node.id,
             isStudyMasked,
             isReadOnly: Boolean(readOnlyPreview),
             onToggleFocus: handleToggleFocusOnNode,
@@ -354,6 +440,7 @@ export function Canvas2D({
     focusNodeSet,
     hierarchyMetaMap,
     singleSelectedId,
+    dropTargetNodeId,
     studyMode,
     revealedStudySet,
     readOnlyPreview,
@@ -400,7 +487,10 @@ export function Canvas2D({
         ? (groupById.get(tgtCollapsedGroup)?.color ?? tgtNode.color)
         : tgtNode.color;
 
-      const { sourceHandle, targetHandle } = computeSmartHandles(srcPos, tgtPos);
+      const { sourceHandle, targetHandle } = computeSmartHandles(srcPos, tgtPos, {
+        edgeType: edge.type,
+        layoutDirection: preferredLayoutDirection,
+      });
 
       const isSelected = selectedEdgeId === edge.id;
       const isHighlighted = focusActive && focusEdgeSet.has(edge.id);
@@ -439,6 +529,7 @@ export function Canvas2D({
           curveStyle: edgeCurveStyle,
           isDimmed,
           isHighlighted,
+          isReadOnly: Boolean(readOnlyPreview),
         },
       });
     }
@@ -454,6 +545,8 @@ export function Canvas2D({
     focusActive,
     focusEdgeSet,
     edgeCurveStyle,
+    preferredLayoutDirection,
+    readOnlyPreview,
   ]);
 
   const handleNodesChange = useCallback(
@@ -498,9 +591,75 @@ export function Canvas2D({
     [moveGroup, moveNodes],
   );
 
+  const handleNodeDrag = useCallback(
+    (_event: React.MouseEvent, draggedNode: Node, draggedNodes: Node[]) => {
+      if (readOnlyPreview || draggedNodes.length > 1 || draggedNode.id.startsWith('group-')) {
+        if (dropTargetRef.current !== null) {
+          dropTargetRef.current = null;
+          setDropTargetNodeId(null);
+        }
+        return;
+      }
+
+      const dragW = draggedNode.measured?.width ?? DEFAULT_NODE_WIDTH;
+      const dragH = draggedNode.measured?.height ?? DEFAULT_NODE_HEIGHT;
+      const cx = draggedNode.position.x + dragW / 2;
+      const cy = draggedNode.position.y + dragH / 2;
+
+      const storeEdges = useGraphStore.getState().edges;
+      const descendants = new Set<string>([draggedNode.id]);
+      const queue = [draggedNode.id];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const e of storeEdges) {
+          if (e.sourceId === cur && e.type === 'hierarchy' && !descendants.has(e.targetId)) {
+            descendants.add(e.targetId);
+            queue.push(e.targetId);
+          }
+        }
+      }
+
+      let foundId: string | null = null;
+      for (const candidate of getNodes()) {
+        if (candidate.id.startsWith('group-') || descendants.has(candidate.id)) continue;
+        const cw = candidate.measured?.width ?? DEFAULT_NODE_WIDTH;
+        const ch = candidate.measured?.height ?? DEFAULT_NODE_HEIGHT;
+        if (
+          cx >= candidate.position.x &&
+          cx <= candidate.position.x + cw &&
+          cy >= candidate.position.y &&
+          cy <= candidate.position.y + ch
+        ) {
+          foundId = candidate.id;
+          break;
+        }
+      }
+
+      if (dropTargetRef.current !== foundId) {
+        dropTargetRef.current = foundId;
+        setDropTargetNodeId(foundId);
+      }
+    },
+    [readOnlyPreview, getNodes],
+  );
+
   const handleNodeDragStop = useCallback(
     (_event: React.MouseEvent, draggedNode: Node, draggedNodes: Node[]) => {
       const allDragged = draggedNodes.length > 0 ? draggedNodes : [draggedNode];
+      const pendingTarget = dropTargetRef.current;
+      dropTargetRef.current = null;
+      setDropTargetNodeId(null);
+
+      if (
+        pendingTarget &&
+        allDragged.length === 1 &&
+        !allDragged[0].id.startsWith('group-') &&
+        reparentNode(allDragged[0].id, pendingTarget)
+      ) {
+        useGraphStore.setState({ dragSnapshot: null });
+        return;
+      }
+
       const mindIds: string[] = [];
       for (const item of allDragged) {
         if (item.id.startsWith('group-')) {
@@ -513,7 +672,7 @@ export function Canvas2D({
         commitNodePositions(mindIds);
       }
     },
-    [commitGroupMove, commitNodePositions],
+    [commitGroupMove, commitNodePositions, reparentNode],
   );
 
   const handleSelectionChange = useCallback(
@@ -558,10 +717,44 @@ export function Canvas2D({
       const targetId = connection.target.startsWith('group-')
         ? null
         : connection.target;
-      if (!sourceId || !targetId) return;
-      addEdge(sourceId, targetId, { type: 'relation', direction: 'forward' });
+      if (!sourceId || !targetId || sourceId === targetId) return;
+
+      const store = useGraphStore.getState();
+      const targetHasHierarchyParent = store.edges.some(
+        (e) => e.targetId === targetId && e.type === 'hierarchy',
+      );
+      let createsHierarchyCycle = false;
+      if (!targetHasHierarchyParent) {
+        const visited = new Set<string>([targetId]);
+        const q = [targetId];
+        while (q.length > 0) {
+          const cur = q.shift()!;
+          for (const e of store.edges) {
+            if (e.sourceId === cur && e.type === 'hierarchy' && !visited.has(e.targetId)) {
+              if (e.targetId === sourceId) {
+                createsHierarchyCycle = true;
+                break;
+              }
+              visited.add(e.targetId);
+              q.push(e.targetId);
+            }
+          }
+          if (createsHierarchyCycle) break;
+        }
+      }
+
+      if (!targetHasHierarchyParent && !createsHierarchyCycle) {
+        const srcColor = nodeById.get(sourceId)?.color;
+        addEdge(sourceId, targetId, {
+          type: 'hierarchy',
+          direction: 'forward',
+          color: srcColor,
+        });
+      } else {
+        addEdge(sourceId, targetId, { type: 'relation', direction: 'forward' });
+      }
     },
-    [addEdge],
+    [addEdge, nodeById],
   );
 
   const handlePaneClick = useCallback(
@@ -583,6 +776,7 @@ export function Canvas2D({
 
       if (isMouseDouble || isTouchDouble) {
         lastTapRef.current = null;
+        if (readOnlyPreview) return;
         const flowPos = screenToFlowPosition({
           x: event.clientX,
           y: event.clientY,
@@ -598,7 +792,7 @@ export function Canvas2D({
       if (editingNodeId) setEditingNodeId(null);
       clearSelection();
     },
-    [screenToFlowPosition, addNode, editingNodeId, setEditingNodeId, clearSelection],
+    [screenToFlowPosition, addNode, editingNodeId, setEditingNodeId, clearSelection, readOnlyPreview],
   );
 
   // Mindmap Keyboard Shortcuts (Tab, Enter, Delete/Backspace, F2, Ctrl+G, Escape)
@@ -606,7 +800,12 @@ export function Canvas2D({
     if (viewMode !== '2d') return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]')) return;
+      if (
+        document.querySelector('dialog[open]') ||
+        document.querySelector('[data-command-palette="open"]')
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
@@ -633,6 +832,96 @@ export function Canvas2D({
         e.preventDefault();
         copySelectedNodes();
         return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        const visibleIds = nodes
+          .filter((n) => !(n.groupId && collapsedGroupIds.has(n.groupId)) && !subtreeHiddenIds.has(n.id))
+          .map((n) => n.id);
+        setSelectedNodes(visibleIds);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+        e.preventDefault();
+        void fitView({ padding: 0.18, duration: 300 });
+        return;
+      }
+
+      if (
+        !presentationMode &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight')
+      ) {
+        const visibleNodes = nodes.filter(
+          (n) => !(n.groupId && collapsedGroupIds.has(n.groupId)) && !subtreeHiddenIds.has(n.id),
+        );
+        if (visibleNodes.length === 0) return;
+        e.preventDefault();
+        if (selectedNodeIds.length !== 1) {
+          const rootNode =
+            visibleNodes.find((n) => hierarchyMetaMap.get(n.id)?.isRoot) ?? visibleNodes[0];
+          selectSingleNode(rootNode.id, false);
+          ensureNodeVisible2D(rootNode.id);
+          return;
+        }
+        const visibleIds = new Set(visibleNodes.map((n) => n.id));
+        const visibleEdges = edges.filter(
+          (ed) => visibleIds.has(ed.sourceId) && visibleIds.has(ed.targetId),
+        );
+        const nextId = findNextTreeNavigationNode(
+          selectedNodeIds[0],
+          e.key as TreeArrowKey,
+          visibleNodes,
+          visibleEdges,
+        );
+        if (nextId) {
+          selectSingleNode(nextId, false);
+          ensureNodeVisible2D(nextId);
+        }
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        void fitView({ padding: 0.18, duration: 300 });
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '+' || e.key === '=')) {
+        e.preventDefault();
+        void zoomIn({ duration: 180 });
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '-') {
+        e.preventDefault();
+        void zoomOut({ duration: 180 });
+        return;
+      }
+
+      if (readOnlyPreview) {
+        if (e.key === 'Escape') {
+          clearSelection();
+        }
+        return;
+      }
+
+      if (e.key === ' ' && !presentationMode && selectedNodeIds.length === 1) {
+        const hasChildren = edges.some(
+          (ed) => ed.sourceId === selectedNodeIds[0] && ed.type === 'hierarchy',
+        );
+        if (hasChildren) {
+          e.preventDefault();
+          toggleSubtreeCollapse(selectedNodeIds[0]);
+          return;
+        }
       }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
@@ -697,6 +986,12 @@ export function Canvas2D({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     viewMode,
+    nodes,
+    edges,
+    collapsedGroupIds,
+    subtreeHiddenIds,
+    hierarchyMetaMap,
+    presentationMode,
     selectedNodeIds,
     selectedEdgeId,
     editingNodeId,
@@ -708,12 +1003,19 @@ export function Canvas2D({
     setEditingNodeId,
     createGroupFromSelection,
     setLassoMode,
+    setSelectedNodes,
+    selectSingleNode,
+    toggleSubtreeCollapse,
     clearSelection,
     undo,
     redo,
     copySelectedNodes,
     pasteClipboard,
     duplicateNodes,
+    fitView,
+    zoomIn,
+    zoomOut,
+    readOnlyPreview,
   ]);
 
   // Lasso pointer handlers (use lassoPointsRef to avoid stale state during fast touch strokes)
@@ -788,6 +1090,7 @@ export function Canvas2D({
         edgeTypes={edgeTypes}
         onNodesChange={handleNodesChange}
         onNodeDragStart={() => captureDragSnapshot()}
+        onNodeDrag={handleNodeDrag}
         onNodeDragStop={handleNodeDragStop}
         onSelectionChange={handleSelectionChange}
         onConnect={handleConnect}
@@ -807,9 +1110,9 @@ export function Canvas2D({
         onNodeClick={(_e, node) => {
           setContextMenu(null);
           if (node.id.startsWith('group-')) {
-            selectGroup(node.id.slice('group-'.length), !isMobile);
+            selectGroup(node.id.slice('group-'.length), !isDesktop && !isMobile);
           } else {
-            selectSingleNode(node.id, !isMobile);
+            selectSingleNode(node.id, !isDesktop && !isMobile);
           }
         }}
         onNodeContextMenu={(e, node) => {
@@ -847,6 +1150,7 @@ export function Canvas2D({
         minZoom={0.2}
         maxZoom={2.2}
         fitView
+        colorMode={resolvedTheme}
         proOptions={{ hideAttribution: true }}
       >
         {canvasGridStyle !== 'none' && (
@@ -862,16 +1166,16 @@ export function Canvas2D({
                   ? 'rgba(255, 255, 255, 0.04)'
                   : '#272A33'
                 : canvasGridStyle === 'lines'
-                  ? 'rgba(15, 23, 42, 0.055)'
-                  : '#CDD3DE'
+                  ? 'rgba(15, 23, 42, 0.06)'
+                  : '#C5CDDB'
             }
           />
         )}
 
         <Controls
           showInteractive={false}
-          position={isMobile ? 'top-right' : 'bottom-left'}
-          className={isMobile ? '!top-3 !right-3' : '!bottom-4 !left-4'}
+          position={isMobile ? 'bottom-right' : 'bottom-left'}
+          className={isMobile ? '!bottom-3 !right-3' : '!bottom-4 !left-4'}
         />
 
         {!isMobile && (
@@ -879,18 +1183,19 @@ export function Canvas2D({
             position="bottom-right"
             pannable
             zoomable
+            bgColor={resolvedTheme === 'dark' ? '#181a1f' : '#ffffff'}
             nodeColor={(n) => {
               if (n.id.startsWith('group-')) return 'rgba(14, 165, 233, 0.25)';
               const found = nodeById.get(n.id);
               return found?.color ?? '#0EA5E9';
             }}
-            maskColor={resolvedTheme === 'dark' ? 'rgba(9, 13, 22, 0.72)' : 'rgba(241, 245, 249, 0.74)'}
+            maskColor={resolvedTheme === 'dark' ? 'rgba(9, 13, 22, 0.72)' : 'rgba(226, 232, 240, 0.62)'}
             className="!bottom-4 !right-4"
           />
         )}
       </ReactFlow>
 
-      {/* 2D GitMind-inspired Floating Pill Dock + Tag Filter Chips */}
+      {/* 2D GitMind-inspired Floating Pill Dock (streamlined single-row with compact Tag Filter popover) */}
       {!lassoMode && (
         <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-64px)] flex-col items-start gap-2 sm:max-w-[calc(100%-180px)]">
           <div className="nv-pill-dock pointer-events-auto flex flex-wrap items-center gap-0.5 rounded-full px-2 py-1">
@@ -928,6 +1233,64 @@ export function Canvas2D({
 
             <button
               type="button"
+              aria-pressed={nodeDensity === 'compact'}
+              onClick={toggleNodeDensity}
+              title={
+                isVi
+                  ? 'Chuyển mật độ thẻ (Đầy đủ / Gọn nhẹ)'
+                  : 'Toggle card density (Comfortable / Compact)'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-xs font-medium transition ${
+                nodeDensity === 'compact'
+                  ? 'border-[var(--nv-pressed-border)] bg-[var(--nv-pressed-bg)] text-[var(--nv-pressed-text)]'
+                  : 'border-transparent text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)] hover:text-[var(--nv-text)]'
+              }`}
+            >
+              {nodeDensity === 'compact' ? (
+                <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span className="hidden md:inline">
+                {nodeDensity === 'compact'
+                  ? isVi
+                    ? 'Gọn'
+                    : 'Compact'
+                  : isVi
+                    ? 'Đầy đủ'
+                    : 'Rich'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={mindmapStyle === 'branch'}
+              onClick={toggleMindmapStyle}
+              title={
+                isVi
+                  ? 'Kiểu Mindmap (Thẻ hiện đại / Nhánh cổ điển)'
+                  : 'Mindmap Style (Modern Cards / Classic Branches)'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-xs font-medium transition ${
+                mindmapStyle === 'branch'
+                  ? 'border-[var(--nv-pressed-border)] bg-[var(--nv-pressed-bg)] text-[var(--nv-pressed-text)]'
+                  : 'border-transparent text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)] hover:text-[var(--nv-text)]'
+              }`}
+            >
+              <GitFork className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">
+                {mindmapStyle === 'branch'
+                  ? isVi
+                    ? 'Nhánh'
+                    : 'Branches'
+                  : isVi
+                    ? 'Thẻ'
+                    : 'Cards'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               aria-pressed={focusNeighborhood}
               onClick={() => setFocusNeighborhood((v) => !v)}
               title={t.canvas2d.focusModeTooltip}
@@ -940,6 +1303,72 @@ export function Canvas2D({
               <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{t.canvas2d.focusMode}</span>
             </button>
+
+            {allBoardTags.length > 0 && (
+              <div ref={tagPopoverRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={tagMenuOpen}
+                  aria-pressed={Boolean(activeTagFilter)}
+                  onClick={() => setTagMenuOpen((v) => !v)}
+                  title={isVi ? 'Lọc theo #Tag' : 'Filter by #Tag'}
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-xs font-medium transition ${
+                    activeTagFilter
+                      ? 'border-[var(--nv-pressed-border)] bg-[var(--nv-pressed-bg)] text-[var(--nv-pressed-text)]'
+                      : 'border-transparent text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)] hover:text-[var(--nv-text)]'
+                  }`}
+                >
+                  <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="max-w-[90px] truncate">
+                    {activeTagFilter ? `#${activeTagFilter}` : 'Tags'}
+                  </span>
+                </button>
+
+                {tagMenuOpen && (
+                  <div className="nv-glass-panel nv-pop-in absolute left-0 top-9 z-40 w-56 rounded-2xl p-2">
+                    <div className="mb-1.5 flex items-center justify-between px-1.5">
+                      <span className="font-mono-heading text-[10px] font-semibold uppercase tracking-wider text-[var(--nv-text-muted)]">
+                        {isVi ? 'Lọc theo thẻ' : 'Filter by Tag'}
+                      </span>
+                      {activeTagFilter && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTagFilter(null);
+                            setTagMenuOpen(false);
+                          }}
+                          className="text-[10px] font-semibold text-[var(--nv-accent)] hover:underline"
+                        >
+                          {isVi ? 'Bỏ lọc' : 'Clear'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="nexus-scroll flex max-h-52 flex-wrap gap-1 overflow-y-auto p-0.5">
+                      {allBoardTags.map(([tag, count]) => {
+                        const active = activeTagFilter?.toLowerCase() === tag.toLowerCase();
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => {
+                              setActiveTagFilter(active ? null : tag);
+                              setTagMenuOpen(false);
+                            }}
+                            className={`rounded-full px-2 py-0.5 font-mono text-[11px] transition ${
+                              active
+                                ? 'bg-[var(--nv-accent)] font-semibold text-white'
+                                : 'bg-[var(--nv-muted)] text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]'
+                            }`}
+                          >
+                            #{tag} <span className="opacity-65">{count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {groups.length > 0 && (
               <button
@@ -972,39 +1401,6 @@ export function Canvas2D({
               onFit={() => void fitView({ padding: 0.18, duration: 300 })}
             />
           </div>
-
-          {allBoardTags.length > 0 && (
-            <div className="nv-pill-dock pointer-events-auto flex flex-wrap items-center gap-1 rounded-full px-2.5 py-1">
-              <Tag className="h-3 w-3 shrink-0 text-[var(--nv-text-muted)]" aria-hidden="true" />
-              {allBoardTags.map(([tag, count]) => {
-                const active = activeTagFilter?.toLowerCase() === tag.toLowerCase();
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => setActiveTagFilter(active ? null : tag)}
-                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] transition ${
-                      active
-                        ? 'bg-[var(--nv-accent)] font-semibold text-white shadow-sm'
-                        : 'bg-[var(--nv-muted)]/90 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]'
-                    }`}
-                  >
-                    #{tag} <span className="opacity-65">{count}</span>
-                  </button>
-                );
-              })}
-              {activeTagFilter && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTagFilter(null)}
-                  aria-label="Clear tag filter"
-                  className="rounded-md p-0.5 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          )}
         </div>
       )}
 
@@ -1037,38 +1433,44 @@ export function Canvas2D({
       )}
 
       {/* Study Mode HUD */}
-      {studyMode && (
-        <div className="nv-glass-panel nv-slide-up pointer-events-auto absolute bottom-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-2xl border-amber-500/40 px-3.5 py-2 text-xs">
-          <GraduationCap className="h-4 w-4 text-amber-500" aria-hidden="true" />
-          <span className="font-semibold text-[var(--nv-text)]">
-            {isVi ? 'Ôn tập:' : 'Study:'} {revealedStudyNodeIds.length}/{nodes.length}
-          </span>
-          <button
-            type="button"
-            onClick={revealAllStudyNodes}
-            className="inline-flex items-center gap-1 rounded-xl bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-500 hover:bg-amber-500/25"
-          >
-            <Eye className="h-3 w-3" />
-            {isVi ? 'Mở tất cả' : 'Reveal all'}
-          </button>
-          <button
-            type="button"
-            onClick={resetStudyReveal}
-            className="inline-flex items-center gap-1 rounded-xl border border-[var(--nv-border)] px-2 py-1 text-[11px] text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)]"
-          >
-            <RotateCcw className="h-3 w-3" />
-            {isVi ? 'Ẩn lại' : 'Reset'}
-          </button>
-          <button
-            type="button"
-            onClick={toggleStudyMode}
-            className="nv-ghost-btn rounded-xl p-1"
-            aria-label={isVi ? 'Thoát ôn tập' : 'Exit study mode'}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+      {studyMode && (() => {
+        const maskableIds = nodes.filter((n) => !hierarchyMetaMap.get(n.id)?.isRoot).map((n) => n.id);
+        const maskableSet = new Set(maskableIds);
+        const revealedCount = revealedStudyNodeIds.filter((rid) => maskableSet.has(rid)).length;
+        const allRevealed = maskableIds.length > 0 && revealedCount >= maskableIds.length;
+        return (
+          <div className="nv-glass-panel nv-slide-up pointer-events-auto absolute bottom-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-2xl border-amber-500/40 px-3.5 py-2 text-xs">
+            <GraduationCap className={`h-4 w-4 ${allRevealed ? 'text-[var(--nv-emerald)]' : 'text-amber-500'}`} aria-hidden="true" />
+            <span className={`font-semibold ${allRevealed ? 'text-[var(--nv-emerald)]' : 'text-[var(--nv-text)]'}`}>
+              {isVi ? 'Ôn tập:' : 'Study:'} {revealedCount}/{maskableIds.length}
+            </span>
+            <button
+              type="button"
+              onClick={revealAllStudyNodes}
+              className="inline-flex items-center gap-1 rounded-xl bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-500 hover:bg-amber-500/25"
+            >
+              <Eye className="h-3 w-3" />
+              {isVi ? 'Mở tất cả' : 'Reveal all'}
+            </button>
+            <button
+              type="button"
+              onClick={resetStudyReveal}
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--nv-border)] px-2 py-1 text-[11px] text-[var(--nv-text-muted)] hover:bg-[var(--nv-hover)]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              {isVi ? 'Ẩn lại' : 'Reset'}
+            </button>
+            <button
+              type="button"
+              onClick={toggleStudyMode}
+              className="nv-ghost-btn rounded-xl p-1"
+              aria-label={isVi ? 'Thoát ôn tập' : 'Exit study mode'}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        );
+      })()}
 
       {!readOnlyPreview && <MultiSelectBar />}
 
@@ -1079,11 +1481,12 @@ export function Canvas2D({
         onClose={() => setContextMenu(null)}
         onFitView={() => void fitView({ padding: 0.18, duration: 300 })}
         onOpenAiExpand={onOpenAiExpand}
+        onApplyAutoLayout={handleApplyMeasuredLayout}
       />
 
       {/* Quick canvas hint */}
-      {!lassoMode && !presentationMode && !studyMode && (
-        <div className="nv-pill-dock pointer-events-none absolute bottom-3 left-1/2 hidden -translate-x-1/2 rounded-full px-3.5 py-1 text-[11px] text-[var(--nv-text-muted)] opacity-75 lg:block">
+      {!lassoMode && !presentationMode && !studyMode && selectedNodeIds.length < 2 && (
+        <div className="nv-pill-dock pointer-events-none absolute bottom-3 left-1/2 hidden max-w-[calc(100%-340px)] -translate-x-1/2 truncate whitespace-nowrap rounded-full px-3.5 py-1 text-[11px] text-[var(--nv-text-muted)] opacity-85 lg:block">
           {t.canvas2d.hint}
         </div>
       )}

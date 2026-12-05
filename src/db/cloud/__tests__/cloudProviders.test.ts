@@ -198,6 +198,8 @@ describe('Multi-Cloud Drive Providers & LWW Snapshot Merge', () => {
       codeChallenge: 'cc4',
     });
     expect(authUrl).toContain('open.wps.cn/oauthapi/v2/authorize');
+    expect(authUrl).toContain('code_challenge=cc4');
+    expect(authUrl).toContain('code_challenge_method=S256');
 
     await expect(
       wpsDriveProvider.downloadSnapshot({

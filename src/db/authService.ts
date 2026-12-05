@@ -9,10 +9,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const DEFAULT_ADMIN_ID = 'admin-nodeverse';
 export const DEFAULT_ADMIN_EMAIL = 'admin@nodeverse.app';
 export const DEFAULT_ADMIN_HANDLE = 'admin';
-export const DEFAULT_ADMIN_DISPLAY_NAME = 'NodeVerse Admin';
+export const DEFAULT_ADMIN_DISPLAY_NAME = 'NodeVerse';
 export const DEFAULT_ADMIN_AVATAR_COLOR = '#6366F1';
 export const DEFAULT_ADMIN_BIO =
-  'Quản trị viên chính thức của NodeVerse · Official NodeVerse Administrator';
+  'Tài khoản chính thức của NodeVerse · Official NodeVerse Account';
 export const DEFAULT_ADMIN_PASSWORD =
   (typeof import.meta !== 'undefined' &&
     (import.meta as unknown as { env?: Record<string, string | undefined> }).env

@@ -13,9 +13,19 @@ export function PresentationHud(): React.ReactElement | null {
   const presentationIndex = useGraphStore((s) => s.presentationIndex);
   const nodes = useGraphStore((s) => s.nodes);
   const stepPresentation = useGraphStore((s) => s.stepPresentation);
+  const goToPresentationIndex = useGraphStore((s) => s.goToPresentationIndex);
   const stopPresentation = useGraphStore((s) => s.stopPresentation);
 
   const [autoPlay, setAutoPlay] = useState(false);
+
+  const currentId = presentationOrder[presentationIndex];
+  const currentNode = nodes.find((n) => n.id === currentId);
+
+  useEffect(() => {
+    if (presentationMode && (!currentNode || presentationOrder.length === 0)) {
+      stopPresentation();
+    }
+  }, [presentationMode, currentNode, presentationOrder.length, stopPresentation]);
 
   useEffect(() => {
     if (!presentationMode || !autoPlay) return;
@@ -36,6 +46,17 @@ export function PresentationHud(): React.ReactElement | null {
       return;
     }
     const onKey = (e: KeyboardEvent) => {
+      if (
+        document.querySelector('dialog[open]') ||
+        document.querySelector('[data-command-palette="open"]')
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
       if (e.key === 'ArrowRight' || e.key === ' ') {
         e.preventDefault();
         stepPresentation(1);
@@ -51,11 +72,7 @@ export function PresentationHud(): React.ReactElement | null {
     return () => window.removeEventListener('keydown', onKey);
   }, [presentationMode, stepPresentation, stopPresentation]);
 
-  if (!presentationMode || presentationOrder.length === 0) return null;
-
-  const currentId = presentationOrder[presentationIndex];
-  const currentNode = nodes.find((n) => n.id === currentId);
-  if (!currentNode) return null;
+  if (!presentationMode || presentationOrder.length === 0 || !currentNode) return null;
 
   return (
     <div className="nv-glass-panel nv-slide-up pointer-events-auto absolute bottom-5 left-1/2 z-40 w-[min(92vw,520px)] -translate-x-1/2 rounded-2xl p-4">
@@ -93,7 +110,24 @@ export function PresentationHud(): React.ReactElement | null {
       )}
 
       <div className="mt-3 flex items-center justify-between gap-2">
-        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--nv-muted)]">
+        <div
+          role="slider"
+          aria-label={isVi ? 'Tiến độ trình chiếu' : 'Presentation progress'}
+          aria-valuemin={1}
+          aria-valuemax={presentationOrder.length}
+          aria-valuenow={presentationIndex + 1}
+          tabIndex={0}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / (rect.width || 1)));
+            const idx = Math.min(
+              presentationOrder.length - 1,
+              Math.floor(ratio * presentationOrder.length),
+            );
+            goToPresentationIndex(idx);
+          }}
+          className="h-2 flex-1 cursor-pointer overflow-hidden rounded-full bg-[var(--nv-muted)]"
+        >
           <div
             style={{
               width: `${Math.round(((presentationIndex + 1) / presentationOrder.length) * 100)}%`,
@@ -115,8 +149,21 @@ export function PresentationHud(): React.ReactElement | null {
 
           <button
             type="button"
-            onClick={() => setAutoPlay((v) => !v)}
-            aria-label={autoPlay ? 'Pause' : 'Play'}
+            onClick={() => {
+              if (!autoPlay && presentationIndex >= presentationOrder.length - 1) {
+                goToPresentationIndex(0);
+              }
+              setAutoPlay((v) => !v);
+            }}
+            aria-label={
+              autoPlay
+                ? isVi
+                  ? 'Tạm dừng'
+                  : 'Pause'
+                : isVi
+                  ? 'Tự động chạy'
+                  : 'Play'
+            }
             className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] text-[var(--nv-accent)] transition hover:bg-[var(--nv-hover)]"
           >
             {autoPlay ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}

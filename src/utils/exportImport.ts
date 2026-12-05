@@ -10,7 +10,7 @@ import {
   type NodeStatus,
 } from '../types/graph';
 import { computeDagreLayout } from './autoLayout';
-import { stripMarkdownExcerpt } from './graphGeometry';
+import { computeHiddenBySubtreeCollapse, stripMarkdownExcerpt } from './graphGeometry';
 import {
   MAX_IMPORT_BYTES,
   MAX_IMPORT_NODES,
@@ -110,35 +110,104 @@ export function buildExportSvg(
   const activeGroups = groups.filter((g) => g.syncStatus !== 'deleted');
 
   const isDark = options.theme !== 'light';
-  const bgColor = isDark ? '#090D16' : '#F8FAFC';
-  const cardBg = isDark ? '#111827' : '#FFFFFF';
-  const cardBorder = isDark ? '#1E293B' : '#CBD5E1';
-  const textColor = isDark ? '#F1F5F9' : '#0F172A';
-  const mutedColor = isDark ? '#94A3B8' : '#64748B';
+  const bgColor = isDark ? '#131417' : '#F7F8FA';
+  const cardBg = isDark ? '#1B1D22' : '#FFFFFF';
+  const cardBorder = isDark ? '#2C303A' : '#E4E7EE';
+  const textColor = isDark ? '#ECEFF4' : '#171923';
+  const mutedColor = isDark ? '#939CAE' : '#64748B';
 
-  if (activeNodes.length === 0) {
+  const { hiddenNodeIds } = computeHiddenBySubtreeCollapse(activeNodes, activeEdges);
+  const groupMemberCounts = new Map<string, number>();
+  for (const n of activeNodes) {
+    if (n.groupId) {
+      groupMemberCounts.set(n.groupId, (groupMemberCounts.get(n.groupId) ?? 0) + 1);
+    }
+  }
+
+  const collapsedGroupIds = new Set(activeGroups.filter((g) => g.collapsed).map((g) => g.id));
+  const visibleNodes = activeNodes.filter(
+    (n) => !hiddenNodeIds.has(n.id) && (!n.groupId || !collapsedGroupIds.has(n.groupId)),
+  );
+
+  interface SvgRect {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    collapsedGroupId?: string;
+  }
+
+  const renderedGroups: Array<{
+    grp: GroupData;
+    rect: SvgRect;
+    memberCount: number;
+  }> = [];
+  const collapsedGroupRects = new Map<string, SvgRect>();
+
+  for (const grp of activeGroups) {
+    if (!grp.position2D) continue;
+    if (!grp.collapsed && !grp.dimensions2D) continue;
+    const gx = grp.position2D.x;
+    const gy = grp.position2D.y;
+    const gw = grp.collapsed
+      ? Math.max(220, Math.min(grp.dimensions2D?.width ?? 240, 260))
+      : grp.dimensions2D!.width;
+    const gh = grp.collapsed ? 52 : grp.dimensions2D!.height;
+    const rect: SvgRect = {
+      x: gx,
+      y: gy,
+      w: gw,
+      h: gh,
+      collapsedGroupId: grp.collapsed ? grp.id : undefined,
+    };
+    renderedGroups.push({
+      grp,
+      rect,
+      memberCount: groupMemberCounts.get(grp.id) ?? 0,
+    });
+    if (grp.collapsed) {
+      collapsedGroupRects.set(grp.id, rect);
+    }
+  }
+
+  if (visibleNodes.length === 0 && renderedGroups.length === 0) {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400" viewBox="0 0 800 400"><rect width="800" height="400" fill="${bgColor}"/><text x="400" y="200" text-anchor="middle" fill="${mutedColor}" font-family="system-ui, sans-serif" font-size="16">NodeVerse — Empty Board</text></svg>`;
   }
+
+  const visibleNodeLayout = new Map<
+    string,
+    { node: NodeData; rect: SvgRect; titleLines: string[] }
+  >();
 
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
 
-  for (const n of activeNodes) {
-    minX = Math.min(minX, n.position2D.x);
-    minY = Math.min(minY, n.position2D.y);
-    maxX = Math.max(maxX, n.position2D.x + DEFAULT_NODE_WIDTH);
-    maxY = Math.max(maxY, n.position2D.y + DEFAULT_NODE_HEIGHT + 16);
+  for (const n of visibleNodes) {
+    const prefix = n.icon ? `${n.icon} ` : '';
+    const statusMark =
+      n.status === 'done' ? '✓ ' : n.status === 'in-progress' ? '◐ ' : '';
+    const titleLines = wrapTextLines(`${statusMark}${prefix}${n.title}`, 26, 2);
+    const h = titleLines.length > 1 ? DEFAULT_NODE_HEIGHT + 16 : DEFAULT_NODE_HEIGHT;
+    const rect: SvgRect = {
+      x: n.position2D.x,
+      y: n.position2D.y,
+      w: DEFAULT_NODE_WIDTH,
+      h,
+    };
+    visibleNodeLayout.set(n.id, { node: n, rect, titleLines });
+    minX = Math.min(minX, rect.x);
+    minY = Math.min(minY, rect.y);
+    maxX = Math.max(maxX, rect.x + rect.w);
+    maxY = Math.max(maxY, rect.y + rect.h);
   }
 
-  for (const g of activeGroups) {
-    if (g.position2D && g.dimensions2D) {
-      minX = Math.min(minX, g.position2D.x);
-      minY = Math.min(minY, g.position2D.y);
-      maxX = Math.max(maxX, g.position2D.x + g.dimensions2D.width);
-      maxY = Math.max(maxY, g.position2D.y + g.dimensions2D.height);
-    }
+  for (const { rect } of renderedGroups) {
+    minX = Math.min(minX, rect.x);
+    minY = Math.min(minY, rect.y);
+    maxX = Math.max(maxX, rect.x + rect.w);
+    maxY = Math.max(maxY, rect.y + rect.h);
   }
 
   const pad = 64;
@@ -147,12 +216,61 @@ export function buildExportSvg(
   const vbW = Math.max(400, Math.ceil(maxX - minX + pad * 2));
   const vbH = Math.max(280, Math.ceil(maxY - minY + pad * 2));
 
-  const nodeById = new Map(activeNodes.map((n) => [n.id, n]));
+  const activeNodeById = new Map(activeNodes.map((n) => [n.id, n]));
+  const resolveEdgeEndpointRect = (nodeId: string): SvgRect | null => {
+    const visible = visibleNodeLayout.get(nodeId);
+    if (visible) return visible.rect;
+    const node = activeNodeById.get(nodeId);
+    if (node?.groupId) {
+      return collapsedGroupRects.get(node.groupId) ?? null;
+    }
+    return null;
+  };
+
+  interface PreparedEdge {
+    edge: EdgeData;
+    src: SvgRect;
+    tgt: SvgRect;
+    color: string;
+  }
+
+  const preparedEdges: PreparedEdge[] = [];
+  const colorToIdx = new Map<string, number>();
+  const distinctColors: string[] = [];
+
+  for (const edge of activeEdges) {
+    if (hiddenNodeIds.has(edge.sourceId) || hiddenNodeIds.has(edge.targetId)) continue;
+    const src = resolveEdgeEndpointRect(edge.sourceId);
+    const tgt = resolveEdgeEndpointRect(edge.targetId);
+    if (!src || !tgt) continue;
+    if (src.collapsedGroupId && src.collapsedGroupId === tgt.collapsedGroupId) continue;
+    const col = sanitizeHexColor(edge.color, edge.type === 'hierarchy' ? '#38BDF8' : '#A855F7');
+    if (!colorToIdx.has(col)) {
+      colorToIdx.set(col, distinctColors.length);
+      distinctColors.push(col);
+    }
+    preparedEdges.push({ edge, src, tgt, color: col });
+  }
+
   const parts: string[] = [];
 
   parts.push(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${vbW}" height="${vbH}" viewBox="${vbX} ${vbY} ${vbW} ${vbH}">`,
   );
+
+  if (distinctColors.length > 0) {
+    parts.push('<defs>');
+    distinctColors.forEach((col, idx) => {
+      parts.push(
+        `<marker id="nv-arrow-end-${idx}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="${col}"/></marker>`,
+      );
+      parts.push(
+        `<marker id="nv-arrow-start-${idx}" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 10 1 L 0 5 L 10 9 z" fill="${col}"/></marker>`,
+      );
+    });
+    parts.push('</defs>');
+  }
+
   parts.push(`<rect x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}" fill="${bgColor}"/>`);
 
   if (options.title) {
@@ -162,39 +280,69 @@ export function buildExportSvg(
   }
 
   // Group containers
-  for (const grp of activeGroups) {
-    if (!grp.position2D || !grp.dimensions2D) continue;
-    const gx = grp.position2D.x;
-    const gy = grp.position2D.y;
-    const gw = grp.dimensions2D.width;
-    const gh = grp.dimensions2D.height;
+  for (const { grp, rect, memberCount } of renderedGroups) {
     const col = sanitizeHexColor(grp.color, '#38BDF8');
-    parts.push(
-      `<rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" rx="18" fill="${col}14" stroke="${col}" stroke-width="1.5" stroke-dasharray="6 4"/>`,
-    );
-    parts.push(
-      `<text x="${gx + 14}" y="${gy + 22}" fill="${col}" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">${escapeXml(grp.name)}</text>`,
-    );
+    if (grp.collapsed) {
+      parts.push(
+        `<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="14" fill="${cardBg}" stroke="${col}" stroke-width="1.5" stroke-dasharray="6 4"/>`,
+      );
+      parts.push(
+        `<text x="${rect.x + 14}" y="${rect.y + 30}" fill="${col}" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">${escapeXml(`${grp.name} (${memberCount})`)}</text>`,
+      );
+    } else {
+      parts.push(
+        `<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="18" fill="${col}14" stroke="${col}" stroke-width="1.5" stroke-dasharray="6 4"/>`,
+      );
+      parts.push(
+        `<text x="${rect.x + 14}" y="${rect.y + 22}" fill="${col}" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">${escapeXml(grp.name)}</text>`,
+      );
+    }
   }
 
   // Edges
-  for (const edge of activeEdges) {
-    const src = nodeById.get(edge.sourceId);
-    const tgt = nodeById.get(edge.targetId);
-    if (!src || !tgt) continue;
+  for (const { edge, src, tgt, color: col } of preparedEdges) {
+    const scx = src.x + src.w / 2;
+    const scy = src.y + src.h / 2;
+    const tcx = tgt.x + tgt.w / 2;
+    const tcy = tgt.y + tgt.h / 2;
+    const dx = tcx - scx;
+    const dy = tcy - scy;
 
-    const sx = src.position2D.x + DEFAULT_NODE_WIDTH / 2;
-    const sy = src.position2D.y + DEFAULT_NODE_HEIGHT / 2;
-    const tx = tgt.position2D.x + DEFAULT_NODE_WIDTH / 2;
-    const ty = tgt.position2D.y + DEFAULT_NODE_HEIGHT / 2;
-    const mx = (sx + tx) / 2;
-    const my = (sy + ty) / 2;
-    const col = sanitizeHexColor(edge.color, edge.type === 'hierarchy' ? '#38BDF8' : '#A855F7');
+    let x1: number;
+    let y1: number;
+    let x2: number;
+    let y2: number;
+    let d: string;
+
+    if (Math.abs(dy) > Math.abs(dx)) {
+      x1 = scx;
+      x2 = tcx;
+      y1 = dy >= 0 ? src.y + src.h : src.y;
+      y2 = dy >= 0 ? tgt.y : tgt.y + tgt.h;
+      const my = (y1 + y2) / 2;
+      d = `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
+    } else {
+      y1 = scy;
+      y2 = tcy;
+      x1 = dx >= 0 ? src.x + src.w : src.x;
+      x2 = dx >= 0 ? tgt.x : tgt.x + tgt.w;
+      const mx = (x1 + x2) / 2;
+      d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+    }
+
+    const mx = (x1 + x2) / 2;
+    const my = (y1 + y2) / 2;
+    const cIdx = colorToIdx.get(col) ?? 0;
     const dash = edge.type === 'relation' ? ' stroke-dasharray="6 4"' : '';
-    const d = `M ${sx} ${sy} C ${mx} ${sy}, ${mx} ${ty}, ${tx} ${ty}`;
+    const markerEnd =
+      edge.direction === 'forward' || edge.direction === 'both'
+        ? ` marker-end="url(#nv-arrow-end-${cIdx})"`
+        : '';
+    const markerStart =
+      edge.direction === 'both' ? ` marker-start="url(#nv-arrow-start-${cIdx})"` : '';
 
     parts.push(
-      `<path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-opacity="0.85"${dash}/>`,
+      `<path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-opacity="0.85"${dash}${markerEnd}${markerStart}/>`,
     );
 
     if (edge.label?.trim()) {
@@ -210,16 +358,9 @@ export function buildExportSvg(
   }
 
   // Nodes
-  for (const node of activeNodes) {
-    const x = node.position2D.x;
-    const y = node.position2D.y;
-    const w = DEFAULT_NODE_WIDTH;
-    const h = DEFAULT_NODE_HEIGHT;
+  for (const { node, rect, titleLines } of visibleNodeLayout.values()) {
+    const { x, y, w, h } = rect;
     const col = sanitizeHexColor(node.color, '#38BDF8');
-    const prefix = node.icon ? `${node.icon} ` : '';
-    const statusMark =
-      node.status === 'done' ? '✓ ' : node.status === 'in-progress' ? '◐ ' : '';
-    const titleLines = wrapTextLines(`${statusMark}${prefix}${node.title}`, 26, 2);
     const excerpt = stripMarkdownExcerpt(node.description, 32);
 
     parts.push(
@@ -233,9 +374,10 @@ export function buildExportSvg(
       );
     });
 
-    if (excerpt && titleLines.length === 1) {
+    if (excerpt) {
+      const excerptY = y + 26 + titleLines.length * 17 + 4;
       parts.push(
-        `<text x="${x + 14}" y="${y + 48}" fill="${mutedColor}" font-family="system-ui, -apple-system, sans-serif" font-size="11">${escapeXml(excerpt)}</text>`,
+        `<text x="${x + 14}" y="${excerptY}" fill="${mutedColor}" font-family="system-ui, -apple-system, sans-serif" font-size="11">${escapeXml(excerpt)}</text>`,
       );
     }
 
@@ -284,12 +426,13 @@ export async function downloadGraphPng(
       image.src = url;
     });
 
-    const scale = 2;
+    const MAX_PNG_DIM = 4096;
     const width = Math.max(400, img.naturalWidth || 1200);
     const height = Math.max(280, img.naturalHeight || 800);
+    const scale = Math.min(2, MAX_PNG_DIM / Math.max(width, height));
     const canvas = document.createElement('canvas');
-    canvas.width = width * scale;
-    canvas.height = height * scale;
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D không khả dụng.');
 
@@ -339,7 +482,14 @@ export function buildExportMarkdown(
   const visited = new Set<string>();
 
   const formatLineMeta = (n: NodeData): string => {
-    const check = n.status === 'done' ? '[x] ' : n.status === 'todo' ? '[ ] ' : '';
+    const check =
+      n.status === 'done'
+        ? '[x] '
+        : n.status === 'in-progress'
+          ? '[-] '
+          : n.status === 'todo'
+            ? '[ ] '
+            : '';
     const icon = n.icon ? `${n.icon} ` : '';
     const tags = n.tags.length > 0 ? ` ${n.tags.map((t) => `#${t}`).join(' ')}` : '';
     return `${check}${icon}${n.title}${tags}`;
@@ -471,7 +621,14 @@ export function parseMarkdownOutlineToGraph(
   boardId = DEFAULT_BOARD_ID,
 ): { ok: true; payload: { nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] } } | { ok: false; error: string } {
   const rawLines = markdownText.split(/\r?\n/);
-  const items: Array<{ depth: number; title: string; tags: string[]; status?: NodeStatus; description: string[] }> = [];
+  const items: Array<{
+    depth: number;
+    title: string;
+    tags: string[];
+    status?: NodeStatus;
+    description: string[];
+    pendingRelations: Array<{ targetTitle: string; label?: string }>;
+  }> = [];
 
   for (const raw of rawLines) {
     const trimmed = raw.trim();
@@ -484,9 +641,13 @@ export function parseMarkdownOutlineToGraph(
       continue;
     }
 
-    // Relation hint exported by NodeVerse (`- → label: [[Target]]`) -> attach to note or parse later
-    if (/^[-*]\s+→\s+/.test(trimmed) && items.length > 0) {
-      items[items.length - 1].description.push(trimmed.replace(/^[-*]\s+/, ''));
+    // Relation hint exported by NodeVerse (`- → label: [[Target]]` or `- → [[Target]]`) -> preserve as relation edge
+    const relHintMatch = trimmed.match(/^[-*]\s+→\s+(?:([^:[\]]+?):\s+)?\[\[([^\]]+)\]\]$/);
+    if (relHintMatch && items.length > 0) {
+      items[items.length - 1].pendingRelations.push({
+        label: relHintMatch[1]?.trim() || undefined,
+        targetTitle: relHintMatch[2].trim(),
+      });
       continue;
     }
 
@@ -510,6 +671,9 @@ export function parseMarkdownOutlineToGraph(
     if (/^\[x\]\s+/i.test(body)) {
       status = 'done';
       body = body.replace(/^\[x\]\s+/i, '');
+    } else if (/^\[-\]\s+/.test(body)) {
+      status = 'in-progress';
+      body = body.replace(/^\[-\]\s+/, '');
     } else if (/^\[\s\]\s+/.test(body)) {
       status = 'todo';
       body = body.replace(/^\[\s\]\s+/, '');
@@ -517,7 +681,7 @@ export function parseMarkdownOutlineToGraph(
 
     const tags: string[] = [];
     body = body
-      .replace(/(?:^|\s)#([a-zA-Z0-9_\-\u00C0-\u024F]+)/g, (_m, tag: string) => {
+      .replace(/(?:^|\s)#([\p{L}\p{N}_-]+)/gu, (_m, tag: string) => {
         tags.push(tag.toLowerCase());
         return '';
       })
@@ -530,6 +694,7 @@ export function parseMarkdownOutlineToGraph(
       tags: Array.from(new Set(tags)),
       status,
       description: [],
+      pendingRelations: [],
     });
   }
 
@@ -589,17 +754,59 @@ export function parseMarkdownOutlineToGraph(
     stack.push({ depth: item.depth, id: node.id, color });
   });
 
-  // Extract [[Wikilinks]] from descriptions as cross-relation edges
-  const titleMap = new Map(nodes.map((n) => [n.title.toLowerCase(), n]));
+  // Extract relation hints and [[Wikilinks]] from descriptions as cross-relation edges
+  const stripLeadingEmoji = (s: string): string =>
+    s.replace(/^(?:\p{Extended_Pictographic}|\uFE0F|\u200D|\s)+/u, '').trim().toLowerCase();
+
+  const titleMap = new Map<string, NodeData>();
+  for (const n of nodes) {
+    const exactKey = n.title.trim().toLowerCase();
+    if (exactKey) titleMap.set(exactKey, n);
+  }
+  for (const n of nodes) {
+    const strippedKey = stripLeadingEmoji(n.title);
+    if (strippedKey && !titleMap.has(strippedKey)) {
+      titleMap.set(strippedKey, n);
+    }
+  }
+
+  const resolveTitleTarget = (rawTitle: string): NodeData | undefined => {
+    const exact = rawTitle.trim().toLowerCase();
+    return titleMap.get(exact) ?? titleMap.get(stripLeadingEmoji(rawTitle));
+  };
+
   const existingPairs = new Set(edges.map((e) => `${e.sourceId}->${e.targetId}`));
   const wikiRe = /\[\[([^\]]+)\]\]/g;
+
+  items.forEach((item, sIdx) => {
+    const src = nodes[sIdx];
+    for (const rel of item.pendingRelations) {
+      const target = resolveTitleTarget(rel.targetTitle);
+      if (!target || target.id === src.id) continue;
+      const key = `${src.id}->${target.id}`;
+      if (existingPairs.has(key)) continue;
+      existingPairs.add(key);
+      edges.push({
+        id: `edge-md-rel-${stamp}-${sIdx}-${edges.length}`,
+        boardId,
+        sourceId: src.id,
+        targetId: target.id,
+        label: rel.label,
+        type: 'relation',
+        direction: 'forward',
+        color: '#A855F7',
+        updatedAt: now,
+        syncStatus: 'dirty',
+      });
+    }
+  });
 
   nodes.forEach((src, sIdx) => {
     if (!src.description) return;
     wikiRe.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = wikiRe.exec(src.description)) !== null) {
-      const target = titleMap.get(m[1].trim().toLowerCase());
+      const target = resolveTitleTarget(m[1]);
       if (!target || target.id === src.id) continue;
       const key = `${src.id}->${target.id}`;
       if (existingPairs.has(key)) continue;

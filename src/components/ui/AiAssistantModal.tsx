@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   BookOpen,
@@ -20,6 +20,7 @@ import {
   PlusSquare,
   RefreshCw,
   Sparkles,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import { loadActiveGraph } from '../../db/localDb';
@@ -45,6 +46,7 @@ import {
   downloadGraphOpml,
   parseNotebookLmToGraph,
 } from '../../utils/mindmapConnectors';
+import { MAX_IMPORT_BYTES } from '../../utils/validation';
 import { AiStudioPanel, type AiStudioTab } from './AiStudioPanel';
 import { NativeModal } from './NativeModal';
 
@@ -103,9 +105,17 @@ export function AiAssistantModal({
   // Mindmap Connector state
   const [targetPortalBoardId, setTargetPortalBoardId] = useState<string>('');
   const [externalMindmapText, setExternalMindmapText] = useState('');
-  const [connectedContextBoardIds, setConnectedContextBoardIds] = useState<string[]>([]);
+  const connectedContextBoardIds = useSettingsStore((s) => s.aiContextBoardIds);
+  const setConnectedContextBoardIds = useSettingsStore((s) => s.setAiContextBoardIds);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -119,7 +129,8 @@ export function AiAssistantModal({
 
   const flashCopied = (key: string) => {
     setCopiedMsg(key);
-    setTimeout(() => setCopiedMsg(null), 1800);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedMsg(null), 1800);
   };
 
   const handleCopyText = async (key: string, text: string) => {
@@ -252,6 +263,14 @@ export function AiAssistantModal({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      setError(
+        isVi
+          ? 'Tệp vượt quá giới hạn dung lượng 5 MB.'
+          : 'File exceeds the 5 MB import size limit.',
+      );
+      return;
+    }
     const text = await file.text();
     setExternalMindmapText(text);
     setError(null);
@@ -289,7 +308,7 @@ export function AiAssistantModal({
           <div className="flex flex-wrap gap-1 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-muted)] p-1">
             {(
               [
-                { id: 'connectors', icon: PlugZap, label: isVi ? 'Kết nối (10)' : 'Connectors (10)' },
+                { id: 'connectors', icon: PlugZap, label: isVi ? `Kết nối (${AI_PROVIDER_PRESETS.length + 1})` : `Connectors (${AI_PROVIDER_PRESETS.length + 1})` },
                 { id: 'generate', icon: Sparkles, label: isVi ? 'Văn bản → Sơ đồ' : 'Text → Graph' },
                 { id: 'expand', icon: GitFork, label: isVi ? 'Mở rộng Node' : 'Expand Node' },
                 { id: 'links', icon: Link2, label: isVi ? 'Tìm liên kết' : 'Find Links' },
@@ -336,11 +355,20 @@ export function AiAssistantModal({
           </button>
         </div>
 
-        {/* TAB 0: 10 CONNECTORS HUB */}
+        {/* TAB 0: 10 AI CONNECTORS + MINDMAP CONNECTOR */}
         {tab === 'connectors' && (
           <div className="space-y-4">
-            {/* Connector cards grid */}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="flex items-start gap-2 rounded-2xl border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-2 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
+              <Bot className="mt-0.5 h-4 w-4 shrink-0 text-[var(--nv-emerald)]" aria-hidden="true" />
+              <span>
+                {isVi
+                  ? 'Sẵn sàng sử dụng ngay với Trợ lý tích hợp. Bạn cũng có thể kết nối API key riêng (Claude, ChatGPT, Gemini...) hoặc dùng cầu nối nhanh với Antigravity và NotebookLM.'
+                  : 'Ready to use right away with the built-in assistant. You can also connect your own API key (Claude, ChatGPT, Gemini, etc.) or use quick bridges with Antigravity and NotebookLM.'}
+              </span>
+            </div>
+
+            {/* 10 AI provider cards in balanced 5x2 grid */}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
               {AI_PROVIDER_PRESETS.map((preset) => {
                 const cfg = connectorsState.configs[preset.id];
                 const isSelected = selectedConnector === preset.id;
@@ -352,7 +380,11 @@ export function AiAssistantModal({
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => setSelectedConnector(preset.id)}
+                    onClick={() => {
+                      setSelectedConnector(preset.id);
+                      setShowKey(false);
+                      setError(null);
+                    }}
                     className={`relative flex flex-col items-start gap-1 rounded-2xl border p-2.5 text-left transition ${
                       isSelected
                         ? 'border-[var(--nv-accent)] bg-sky-500/10 shadow-sm'
@@ -368,6 +400,10 @@ export function AiAssistantModal({
                         <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-500">
                           Active
                         </span>
+                      ) : preset.isBridgeOnly ? (
+                        <span className="rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[9px] font-semibold text-[var(--nv-emerald)]">
+                          Bridge
+                        </span>
                       ) : cfg.lastTestOk ? (
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                       ) : isConfigured && preset.requiresApiKey ? (
@@ -379,29 +415,39 @@ export function AiAssistantModal({
                   </button>
                 );
               })}
-
-              {/* 10th Card: Mindmap Connector */}
-              <button
-                type="button"
-                onClick={() => setSelectedConnector('mindmap')}
-                className={`relative flex flex-col items-start gap-1 rounded-2xl border p-2.5 text-left transition ${
-                  selectedConnector === 'mindmap'
-                    ? 'border-emerald-500 bg-emerald-500/10 shadow-sm'
-                    : 'border-[var(--nv-border)] bg-[var(--nv-surface)] hover:border-[var(--nv-border-strong)] hover:bg-[var(--nv-hover)]'
-                }`}
-              >
-                <div className="flex w-full items-center justify-between gap-1">
-                  <Network className="h-3.5 w-3.5 text-emerald-500" />
-                  <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-500">
-                    {boards.length}
-                  </span>
-                </div>
-                <span className="text-xs font-bold text-[var(--nv-text)]">Mindmap</span>
-                <span className="text-[10px] text-[var(--nv-text-muted)]">
-                  Portal / OPML / .mm
-                </span>
-              </button>
             </div>
+
+            {/* 11th Card: Mindmap Connector */}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedConnector('mindmap');
+                setShowKey(false);
+                setError(null);
+              }}
+              className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition ${
+                selectedConnector === 'mindmap'
+                  ? 'border-emerald-500 bg-emerald-500/10 shadow-sm'
+                  : 'border-[var(--nv-border)] bg-[var(--nv-surface)] hover:border-[var(--nv-border-strong)] hover:bg-[var(--nv-hover)]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <Network className="h-4 w-4 shrink-0 text-emerald-500" />
+                <div>
+                  <span className="text-xs font-bold text-[var(--nv-text)]">
+                    {isVi ? 'Kết nối Mindmap (Portal / OPML / FreeMind .mm / Mermaid)' : 'Mindmap Connector (Portal / OPML / FreeMind .mm / Mermaid)'}
+                  </span>
+                  <p className="text-[10px] text-[var(--nv-text-muted)]">
+                    {isVi
+                      ? 'Liên kết chéo giữa các bảng NodeVerse và trao đổi dữ liệu với XMind, MindNode, FreeMind'
+                      : 'Link boards via Portal nodes and exchange OPML / FreeMind / Mermaid maps'}
+                  </p>
+                </div>
+              </div>
+              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-500">
+                {boards.length} {isVi ? 'bảng' : 'boards'}
+              </span>
+            </button>
 
             {/* Detail Config Panel for selected AI / Bridge */}
             {selectedConnector !== 'mindmap' && selectedAiPreset && selectedAiCfg && (
@@ -416,44 +462,51 @@ export function AiAssistantModal({
                       <h3 className="text-sm font-bold text-[var(--nv-text)]">
                         {selectedAiPreset.name} ({selectedAiPreset.vendor})
                       </h3>
+                      {selectedAiPreset.isBridgeOnly && (
+                        <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-[var(--nv-emerald)]">
+                          {isVi ? 'Cầu nối Copy / Import' : 'Copy / Import Bridge'}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-0.5 text-[11px] text-[var(--nv-text-muted)]">
                       {isVi ? selectedAiPreset.docsHintVi : selectedAiPreset.docsHintEn}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    {selectedConnector !== 'local' && (
+                  {!selectedAiPreset.isBridgeOnly && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedConnector !== 'local' && (
+                        <button
+                          type="button"
+                          disabled={testingConn}
+                          onClick={() => void handleTestConnection(selectedConnector)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)] disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${testingConn ? 'animate-spin' : ''}`} />
+                          {isVi ? 'Kiểm tra kết nối' : 'Test Connection'}
+                        </button>
+                      )}
+
                       <button
                         type="button"
-                        disabled={testingConn}
-                        onClick={() => void handleTestConnection(selectedConnector)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--nv-text)] hover:bg-[var(--nv-hover)] disabled:opacity-50"
+                        onClick={() => handleActivateProvider(selectedConnector)}
+                        disabled={connectorsState.activeProvider === selectedConnector}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-600 disabled:opacity-50"
                       >
-                        <RefreshCw className={`h-3.5 w-3.5 ${testingConn ? 'animate-spin' : ''}`} />
-                        {isVi ? 'Kiểm tra kết nối' : 'Test Connection'}
+                        <Check className="h-3.5 w-3.5" />
+                        {connectorsState.activeProvider === selectedConnector
+                          ? isVi
+                            ? 'Đang dùng làm AI chính'
+                            : 'Active Provider'
+                          : isVi
+                            ? 'Dùng làm AI chính'
+                            : 'Set as Active AI'}
                       </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => handleActivateProvider(selectedConnector)}
-                      disabled={connectorsState.activeProvider === selectedConnector}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-600 disabled:opacity-50"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      {connectorsState.activeProvider === selectedConnector
-                        ? isVi
-                          ? 'Đang dùng làm AI chính'
-                          : 'Active Provider'
-                        : isVi
-                          ? 'Dùng làm AI chính'
-                          : 'Set as Active AI'}
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
 
-                {selectedAiCfg.lastTestMessage && (
+                {selectedAiCfg.lastTestMessage && !selectedAiPreset.isBridgeOnly && (
                   <div
                     className={`flex items-center gap-2 rounded-xl px-3 py-2 text-[11px] font-medium ${
                       selectedAiCfg.lastTestOk
@@ -470,34 +523,55 @@ export function AiAssistantModal({
                   </div>
                 )}
 
-                {selectedConnector !== 'local' && (
+                {selectedConnector !== 'local' && !selectedAiPreset.isBridgeOnly && (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {selectedConnector !== 'notebooklm' && (
-                      <div>
-                        <label className="mb-1 block text-[11px] font-medium text-[var(--nv-text-muted)]">
+                    <div>
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-medium text-[var(--nv-text-muted)]">
                           API Key {selectedAiPreset.requiresApiKey ? '' : '(Optional)'}
                         </label>
-                        <div className="relative flex items-center">
-                          <input
-                            type={showKey ? 'text' : 'password'}
-                            value={selectedAiCfg.apiKey}
-                            onChange={(e) =>
-                              handlePatchProvider(selectedConnector, { apiKey: e.target.value })
-                            }
-                            placeholder={selectedAiPreset.keyPlaceholder || 'sk-...'}
-                            className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] py-1.5 pl-3 pr-9 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
-                          />
+                        {selectedAiCfg.apiKey && (
                           <button
                             type="button"
-                            onClick={() => setShowKey((v) => !v)}
-                            aria-label="Toggle API Key visibility"
-                            className="absolute right-2 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+                            onClick={() =>
+                              handlePatchProvider(selectedConnector, {
+                                apiKey: '',
+                                lastTestOk: undefined,
+                                lastTestMessage: undefined,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-[10px] font-medium text-rose-500 hover:underline"
                           >
-                            {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                            <Trash2 className="h-2.5 w-2.5" />
+                            {isVi ? 'Xóa Key' : 'Clear Key'}
                           </button>
-                        </div>
+                        )}
                       </div>
-                    )}
+                      <div className="relative flex items-center">
+                        <input
+                          type={showKey ? 'text' : 'password'}
+                          value={selectedAiCfg.apiKey}
+                          onChange={(e) =>
+                            handlePatchProvider(selectedConnector, { apiKey: e.target.value })
+                          }
+                          placeholder={selectedAiPreset.keyPlaceholder || 'sk-...'}
+                          className="w-full rounded-xl border border-[var(--nv-border)] bg-[var(--nv-surface)] py-1.5 pl-3 pr-9 text-xs text-[var(--nv-text)] focus:border-[var(--nv-accent)] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowKey((v) => !v)}
+                          aria-label={isVi ? 'Hiện/ẩn API Key' : 'Toggle API Key visibility'}
+                          className="absolute right-2 text-[var(--nv-text-muted)] hover:text-[var(--nv-text)]"
+                        >
+                          {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                      <p className="mt-1 text-[10px] text-[var(--nv-text-subtle)]">
+                        {isVi
+                          ? 'API key được lưu riêng tư trên thiết bị của bạn và không bao giờ gửi về máy chủ NodeVerse.'
+                          : 'Your API key is stored privately on your device and is never sent to NodeVerse servers.'}
+                      </p>
+                    </div>
 
                     <div>
                       <div className="mb-1 flex items-center justify-between">
@@ -642,7 +716,7 @@ export function AiAssistantModal({
                       <span className="flex items-center gap-1.5 font-semibold text-purple-400">
                         <Bot className="h-3.5 w-3.5" />
                         {isVi
-                          ? 'Cầu nối Antigravity (Context Bridge không cần API server)'
+                          ? 'Cầu nối Antigravity (Sao chép & Nhập nhanh)'
                           : 'Antigravity Two-Way Prompt Bridge'}
                       </span>
                       <div className="flex items-center gap-1.5">
@@ -882,8 +956,10 @@ export function AiAssistantModal({
                                 key={b.id}
                                 type="button"
                                 onClick={() =>
-                                  setConnectedContextBoardIds((prev) =>
-                                    checked ? prev.filter((id) => id !== b.id) : [...prev, b.id],
+                                  setConnectedContextBoardIds(
+                                    checked
+                                      ? connectedContextBoardIds.filter((id) => id !== b.id)
+                                      : [...connectedContextBoardIds, b.id],
                                   )
                                 }
                                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
@@ -992,14 +1068,18 @@ export function AiAssistantModal({
           </div>
         )}
 
-        {/* TAB 1..4: Delegated to shared AiStudioPanel */}
+        {/* TAB 1..4: Delegated to shared AiStudioPanel (single tab bar, zero duplicate header) */}
         {tab !== 'connectors' && (
           <AiStudioPanel
+            hideHeaderAndTabs
+            controlledTab={tab as AiStudioTab}
+            onTabChange={(next) => setTab(next)}
             initialTab={tab as AiStudioTab}
             targetNodeId={targetNodeId}
             triggerTick={studioTriggerTick}
             connectedContextBoardIds={connectedContextBoardIds}
             onChangeConnectedContextBoardIds={setConnectedContextBoardIds}
+            onOpenConnectorsHub={() => setTab('connectors')}
             onAfterMutate={onClose}
             onCitationJump={onClose}
           />

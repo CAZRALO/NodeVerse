@@ -21,6 +21,7 @@ export interface RelationFlowEdgeData extends Record<string, unknown> {
   curveStyle: EdgeCurveStyle;
   isDimmed: boolean;
   isHighlighted: boolean;
+  isReadOnly?: boolean;
 }
 
 export type RelationFlowEdge = Edge<RelationFlowEdgeData, 'relationEdge'>;
@@ -45,6 +46,7 @@ function RelationEdgeComponent({
   const curveStyle = data?.curveStyle ?? 'organic';
   const isDimmed = Boolean(data?.isDimmed);
   const isHighlighted = Boolean(data?.isHighlighted);
+  const isReadOnly = Boolean(data?.isReadOnly);
 
   const t = useI18n();
   const reactId = useId();
@@ -107,7 +109,8 @@ function RelationEdgeComponent({
     setEditingLabel(false);
   };
 
-  const showPill = Boolean(edge?.label?.trim()) || selected || editingLabel;
+  const showPill =
+    Boolean(edge?.label?.trim()) || (Boolean(selected) && !isReadOnly) || editingLabel;
   const activeFlow = !isHierarchy && (selected || isHighlighted);
 
   return (
@@ -186,7 +189,11 @@ function RelationEdgeComponent({
                 onBlur={commitLabel}
                 onKeyDown={(e) => {
                   e.stopPropagation();
-                  if (e.key === 'Enter') commitLabel();
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitLabel();
+                  }
                   if (e.key === 'Escape') {
                     setDraftLabel(edge?.label ?? '');
                     setEditingLabel(false);
@@ -200,11 +207,11 @@ function RelationEdgeComponent({
                 onClick={(e) => {
                   e.stopPropagation();
                   selectEdge(id, true);
-                  setEditingLabel(true);
+                  if (!isReadOnly) setEditingLabel(true);
                 }}
                 title={t.canvas2d.editEdgeLabelTooltip}
-                style={{ borderColor: selected ? '#10B981' : `${solidStroke}77` }}
-                className="inline-flex items-center gap-1.5 rounded-full border bg-[var(--nv-chrome)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--nv-text)] shadow-sm backdrop-blur-md transition hover:border-[var(--nv-accent)]"
+                style={{ borderColor: selected ? '#10B981' : `${solidStroke}66` }}
+                className="inline-flex items-center gap-1.5 rounded-full border bg-[var(--nv-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--nv-text)] shadow-[var(--nv-shadow-sm)] transition hover:border-[var(--nv-accent)]"
               >
                 <span
                   aria-hidden="true"
@@ -215,7 +222,7 @@ function RelationEdgeComponent({
               </button>
             )}
 
-            {selected && (
+            {selected && !isReadOnly && (
               <button
                 type="button"
                 onClick={(e) => {

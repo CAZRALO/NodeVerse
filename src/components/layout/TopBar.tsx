@@ -16,7 +16,6 @@ import {
   RefreshCw,
   Search,
   Share2,
-  ShieldCheck,
   SlidersHorizontal,
   Sun,
   Wand2,
@@ -331,6 +330,21 @@ export function TopBar({
             )}
           </button>
 
+          {/* Quick Theme Toggle (Desktop/Tablet) */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            title={nextThemeLabel}
+            aria-label={nextThemeLabel}
+            className="nv-ghost-btn hidden h-8 w-8 items-center justify-center rounded-full sm:inline-flex"
+          >
+            {resolvedTheme === 'dark' ? (
+              <Sun className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+            ) : (
+              <Moon className="h-3.5 w-3.5 text-[var(--nv-accent)]" aria-hidden="true" />
+            )}
+          </button>
+
           {/* More Utilities Disclosure (Export, Language, Theme, Shortcuts) */}
           <div ref={moreRef} className="relative">
             <button
@@ -451,15 +465,6 @@ export function TopBar({
                   {user.displayName.slice(0, 2).toUpperCase()}
                 </span>
                 <span className="hidden max-w-[92px] truncate lg:inline">{user.displayName}</span>
-                {user.role === 'admin' && (
-                  <span
-                    title="Admin"
-                    className="hidden items-center gap-0.5 rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-500 sm:inline-flex"
-                  >
-                    <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                    <span className="hidden xl:inline">Admin</span>
-                  </span>
-                )}
               </>
             ) : (
               <>

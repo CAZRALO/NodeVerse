@@ -365,8 +365,13 @@ export const useCommunityStore = create<CommunityState>((set, get) => ({
       } else {
         await get().resolveShareInput(hit.value);
       }
-    } catch {
-      // ignore invalid URL token
+    } catch (err) {
+      const msg =
+        useSettingsStore.getState().locale === 'vi'
+          ? 'Liên kết hoặc mã chia sẻ không hợp lệ hoặc chỉ tồn tại ở thiết bị nguồn.'
+          : 'Share link or code is invalid or only exists on the sender browser.';
+      set({ error: err instanceof Error ? `${msg} (${err.message})` : msg });
+      useGraphStore.getState().announce(msg);
     } finally {
       try {
         const cleanUrl = `${window.location.pathname}`;

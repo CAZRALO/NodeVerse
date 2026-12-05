@@ -125,7 +125,7 @@ export async function seedForumIfNeeded(): Promise<void> {
       id: 'post-admin-nodeverse-guide',
       title: 'Hướng dẫn làm chủ NodeVerse (2D, 3D & Multi-Board)',
       summary:
-        'Bản đồ tổng quan chính thức do Admin biên soạn giúp bạn làm quen nhanh với canvas 2D, đồ thị tri thức 3D, cổng liên kết Multi-Board và trợ lý AI.',
+        'Bản đồ tổng quan chính thức giúp bạn làm quen nhanh với không gian 2D, đồ thị tri thức 3D, cổng liên kết nhiều bảng và trợ lý AI.',
       category: 'study',
       tags: ['nodeverse', 'guide', 'mindmap', '3d-graph'],
       createdAt: base,
@@ -156,7 +156,7 @@ export async function seedForumIfNeeded(): Promise<void> {
             title: 'Làm chủ NodeVerse',
             description: 'Hệ thống ghi chú không gian kết hợp Mindmap 2D và Knowledge Graph 3D.',
             color: '#6366F1',
-            tags: ['core', 'admin'],
+            tags: ['core', 'guide'],
             groupId: null,
             position2D: { x: 20, y: 245 },
             createdAt: base,
@@ -165,7 +165,7 @@ export async function seedForumIfNeeded(): Promise<void> {
           {
             id: 'n-nv-nodes',
             title: 'Tạo nhánh & Phím tắt',
-            description: 'Tab tạo node con, Enter tạo node anh em, Space mở nhanh Command Palette.',
+            description: 'Tab tạo node con, Enter tạo node anh em, Ctrl+K mở nhanh Command Palette.',
             color: '#38BDF8',
             tags: ['shortcuts'],
             groupId: 'g-nv-2d',
@@ -230,8 +230,8 @@ export async function seedForumIfNeeded(): Promise<void> {
           },
           {
             id: 'n-nv-sync',
-            title: 'Local-First & Cloud Sync',
-            description: 'Lưu tức thì trên IndexedDB, hỗ trợ sao lưu Google Drive, OneDrive hoặc Supabase.',
+            title: 'Lưu tự động & Đồng bộ Cloud',
+            description: 'Tự động lưu an toàn và hỗ trợ đồng bộ qua Google Drive, OneDrive, Dropbox hoặc Cloud.',
             color: '#F59E0B',
             tags: ['sync', 'backup'],
             groupId: null,

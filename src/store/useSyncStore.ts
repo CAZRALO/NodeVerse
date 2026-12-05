@@ -503,7 +503,7 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
 
     saveDriveClientConfig: (id, patch) => {
       if (patch.endpointUrl && patch.endpointUrl.trim() && !isValidHttpsOrLocalUrl(patch.endpointUrl)) {
-        throw new Error('Endpoint URL phải sử dụng HTTPS (hoặc http://localhost).');
+        throw new Error('Endpoint URL phải sử dụng HTTPS.');
       }
       const nextCreds: DriveCredentials = {
         ...get().drives[id],
@@ -515,7 +515,7 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
 
     connectDriveOAuth: async (id, clientId, options) => {
       if (options?.endpointUrl && options.endpointUrl.trim() && !isValidHttpsOrLocalUrl(options.endpointUrl)) {
-        throw new Error('Endpoint URL phải sử dụng HTTPS (hoặc http://localhost).');
+        throw new Error('Endpoint URL phải sử dụng HTTPS.');
       }
       set((s) => ({
         driveStatuses: {
@@ -555,7 +555,7 @@ export const useSyncStore = create<SyncStoreState>((set, get) => {
         throw new Error('Vui lòng nhập Access Token.');
       }
       if (options?.endpointUrl && options.endpointUrl.trim() && !isValidHttpsOrLocalUrl(options.endpointUrl)) {
-        throw new Error('Endpoint URL phải sử dụng HTTPS (hoặc http://localhost).');
+        throw new Error('Endpoint URL phải sử dụng HTTPS.');
       }
 
       set((s) => ({

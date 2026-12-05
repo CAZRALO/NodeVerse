@@ -1,22 +1,25 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  Eye,
   Globe2,
   Inbox,
   KeyRound,
   Link2,
   Send,
   Share2,
-  ShieldCheck,
   Trash2,
   UserCheck,
 } from 'lucide-react';
+import { DEFAULT_ADMIN_ID } from '../../db/authService';
 import { useI18n } from '../../i18n/translations';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useCommunityStore } from '../../store/useCommunityStore';
 import { useGraphStore } from '../../store/useGraphStore';
-import type { SharePermission } from '../../types/community';
+import { useSettingsStore } from '../../store/useSettingsStore';
+import type { SharePermission, SharedMindmapRecord } from '../../types/community';
+import { buildShareUrl, encodeSharePayload, generateShareCode } from '../../utils/shareCodec';
 import { MiniGraphPreview } from './MiniGraphPreview';
 import { NativeModal } from './NativeModal';
 
@@ -34,12 +37,16 @@ export function ShareModal({
   onPublishToForum,
 }: ShareModalProps): React.ReactElement {
   const t = useI18n();
+  const isVi = useSettingsStore((s) => s.locale) === 'vi';
   const user = useAuthStore((s) => s.user);
   const directory = useAuthStore((s) => s.directory);
 
   const nodes = useGraphStore((s) => s.nodes);
   const edges = useGraphStore((s) => s.edges);
   const groups = useGraphStore((s) => s.groups);
+  const boards = useGraphStore((s) => s.boards);
+  const activeBoardId = useGraphStore((s) => s.activeBoardId);
+  const activeBoard = boards.find((b) => b.id === activeBoardId);
 
   const sentShares = useCommunityStore((s) => s.sentShares);
   const receivedShares = useCommunityStore((s) => s.receivedShares);
@@ -47,6 +54,9 @@ export function ShareModal({
   const resolveShareInput = useCommunityStore((s) => s.resolveShareInput);
   const openShareRecord = useCommunityStore((s) => s.openShareRecord);
   const revokeShare = useCommunityStore((s) => s.revokeShare);
+  const enterReadOnlyPreview = useGraphStore((s) => s.enterReadOnlyPreview);
+  const setViewMode = useGraphStore((s) => s.setViewMode);
+  const triggerFitView = useGraphStore((s) => s.triggerFitView);
 
   const [tab, setTab] = useState<'share' | 'received' | 'sent'>('share');
   const [title, setTitle] = useState('');
@@ -63,6 +73,7 @@ export function ShareModal({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const currentSnapshot = useMemo(
     () => ({ nodes, edges, groups }),
@@ -70,16 +81,25 @@ export function ShareModal({
   );
 
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!open) return;
     setErrMsg(null);
     setStatusMsg(null);
-    if (!title && nodes.length > 0) {
-      setTitle(nodes[0].title || 'NodeVerse Mindmap');
+    if (!title) {
+      setTitle(activeBoard?.name || nodes[0]?.title || 'NodeVerse Mindmap');
     }
-  }, [open, nodes, title]);
+  }, [open, activeBoard?.name, nodes, title]);
 
   const otherUsers = useMemo(
-    () => directory.filter((u) => !user || u.id !== user.id).slice(0, 8),
+    () =>
+      user
+        ? directory.filter((u) => u.id !== user.id && u.id !== DEFAULT_ADMIN_ID).slice(0, 8)
+        : [],
     [directory, user],
   );
 
@@ -87,14 +107,35 @@ export function ShareModal({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey(null), 1800);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1800);
     } catch {
       setErrMsg(t.exportModal.clipboardError);
     }
   };
 
+  const handleCopyRecordLink = async (item: SharedMindmapRecord) => {
+    try {
+      const encoded = await encodeSharePayload({
+        v: 1,
+        code: item.shareCode,
+        title: item.title,
+        authorName: item.ownerName,
+        authorHandle: item.ownerHandle,
+        message: item.message,
+        permission: item.permission,
+        createdAt: item.createdAt,
+        snapshot: item.snapshot,
+      });
+      await copyText(buildShareUrl(encoded, 'inline'), `link-${item.id}`);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : t.exportModal.clipboardError);
+    }
+  };
+
   const handleCreateShare = async (isDirect: boolean) => {
-    if (!user) {
+    if (isDirect && !user) {
+      onClose();
       onOpenAuth();
       return;
     }
@@ -102,9 +143,34 @@ export function ShareModal({
     setErrMsg(null);
     setStatusMsg(null);
     try {
+      const shareTitle =
+        title.trim() || activeBoard?.name || nodes[0]?.title || 'NodeVerse Mindmap';
+      if (!user) {
+        const code = generateShareCode();
+        const encoded = await encodeSharePayload({
+          v: 1,
+          code,
+          title: shareTitle,
+          authorName: isVi ? 'Người dùng NodeVerse' : 'NodeVerse User',
+          authorHandle: 'guest',
+          message: message.trim() || undefined,
+          permission,
+          createdAt: Date.now(),
+          snapshot: currentSnapshot,
+        });
+        const portableUrl = buildShareUrl(encoded, 'inline');
+        setGenerated({ code, portableUrl });
+        setStatusMsg(
+          isVi
+            ? 'Đã tạo liên kết chia sẻ — có thể mở trực tiếp trên mọi thiết bị!'
+            : 'Share link created — opens directly on any device!',
+        );
+        return;
+      }
+
       const res = await shareCurrentGraph(
         {
-          title: title.trim() || nodes[0]?.title || 'NodeVerse Mindmap',
+          title: shareTitle,
           message: message.trim() || undefined,
           recipient: isDirect ? recipient.trim() : undefined,
           permission,
@@ -340,12 +406,6 @@ export function ShareModal({
                           className="h-2 w-2 rounded-full"
                         />
                         <span>@{u.handle}</span>
-                        {u.role === 'admin' && (
-                          <ShieldCheck
-                            className="h-3 w-3 text-indigo-500"
-                            aria-hidden="true"
-                          />
-                        )}
                       </button>
                     ))}
                   </div>
@@ -471,7 +531,27 @@ export function ShareModal({
                           </p>
                         )}
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {item.permission === 'view' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              enterReadOnlyPreview({
+                                title: item.title,
+                                authorName: item.ownerName,
+                                authorHandle: item.ownerHandle,
+                                snapshot: item.snapshot,
+                              });
+                              setViewMode('2d');
+                              triggerFitView();
+                              onClose();
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-500 hover:bg-amber-500/25"
+                          >
+                            <Eye className="h-3 w-3" aria-hidden="true" />
+                            {isVi ? 'Chỉ xem' : 'Read-Only'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -490,7 +570,7 @@ export function ShareModal({
                           }}
                           className="rounded-xl bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-600"
                         >
-                          {t.shareModal.openReplaceBtn}
+                          {isVi ? 'Mở bảng mới' : 'New Board'}
                         </button>
                       </div>
                     </div>
@@ -533,7 +613,19 @@ export function ShareModal({
                         </span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyRecordLink(item)}
+                        className="inline-flex items-center gap-1 rounded-xl bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--nv-accent)] hover:bg-sky-500/25"
+                      >
+                        {copiedKey === `link-${item.id}` ? (
+                          <Check className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <Link2 className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        {copiedKey === `link-${item.id}` ? t.shareModal.copiedLink : t.shareModal.copyLink}
+                      </button>
                       <button
                         type="button"
                         onClick={() => void copyText(item.shareCode, item.id)}

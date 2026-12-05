@@ -51,7 +51,7 @@ export function saveSupabaseConfig(cfg: SupabaseConfig): void {
   const trimmedKey = cfg.anonKey.trim();
 
   if (trimmedUrl && !isValidSupabaseUrl(trimmedUrl)) {
-    throw new Error('Supabase URL phải dùng HTTPS (hoặc http://localhost khi phát triển).');
+    throw new Error('Supabase URL phải dùng HTTPS.');
   }
 
   localStorage.setItem(

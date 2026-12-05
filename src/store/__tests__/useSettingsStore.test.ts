@@ -19,13 +19,24 @@ const metaTag = {
   }),
 };
 
+const themeColorTag = {
+  content: '#131417',
+  setAttribute: vi.fn((_attr: string, val: string) => {
+    themeColorTag.content = val;
+  }),
+};
+
 const docEl = { lang: 'vi' };
 
 Object.defineProperty(globalThis, 'document', {
   value: {
     documentElement: docEl,
     querySelector: vi.fn((sel: string) =>
-      sel.includes('color-scheme') ? metaTag : null,
+      sel.includes('color-scheme')
+        ? metaTag
+        : sel.includes('theme-color')
+          ? themeColorTag
+          : null,
     ),
   },
   configurable: true,
@@ -150,6 +161,37 @@ describe('useSettingsStore & VI/EN translations', () => {
 
     useSettingsStore.getState().setRightStudioTab('ai');
     expect(useSettingsStore.getState().rightStudioTab).toBe('ai');
+  });
+
+  it('persists nodeDensity, labels3DMode, preferredLayoutDirection, aiContextBoardIds, and syncs theme-color', async () => {
+    const { useSettingsStore } = await import('../useSettingsStore');
+
+    useSettingsStore.getState().setNodeDensity('compact');
+    expect(useSettingsStore.getState().nodeDensity).toBe('compact');
+    expect(storageMap.get('nodeverse_node_density')).toBe('compact');
+
+    useSettingsStore.getState().toggleMindmapStyle();
+    expect(useSettingsStore.getState().mindmapStyle).toBe('branch');
+    expect(storageMap.get('nodeverse_mindmap_style')).toBe('branch');
+    useSettingsStore.getState().toggleMindmapStyle();
+    expect(useSettingsStore.getState().mindmapStyle).toBe('card');
+
+    useSettingsStore.getState().setLabels3DMode('all');
+    expect(useSettingsStore.getState().labels3DMode).toBe('all');
+    expect(storageMap.get('nodeverse_3d_labels')).toBe('all');
+
+    useSettingsStore.getState().setPreferredLayoutDirection('BALANCED');
+    expect(useSettingsStore.getState().preferredLayoutDirection).toBe('BALANCED');
+    expect(storageMap.get('nodeverse_layout_dir')).toBe('BALANCED');
+
+    useSettingsStore.getState().setAiContextBoardIds(['b1', 'b2']);
+    expect(useSettingsStore.getState().aiContextBoardIds).toEqual(['b1', 'b2']);
+
+    useSettingsStore.setState({ resolvedTheme: 'dark', themeOverride: null });
+    useSettingsStore.getState().toggleTheme();
+    expect(themeColorTag.content).toBe('#F7F8FA');
+    useSettingsStore.getState().toggleTheme();
+    expect(themeColorTag.content).toBe('#131417');
   });
 
   it('has 100% key parity between Vietnamese and English translation dictionaries', () => {

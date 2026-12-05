@@ -25,6 +25,7 @@ import {
 } from '../types/graph';
 import { computeDagreLayout, computeGroupBounds } from '../utils/autoLayout';
 import { computePresentationOrder } from '../utils/graphGeometry';
+import { ensureNodeVisible2D } from '../utils/nodeNavigation';
 import { useSettingsStore } from './useSettingsStore';
 
 const ACTIVE_BOARD_STORAGE_KEY = 'nodeverse_active_board_id';
@@ -116,6 +117,7 @@ interface GraphState {
   edges: EdgeData[];
   groups: GroupData[];
   viewMode: ViewMode;
+  canvas3dScope: 'board' | 'universe';
   selectedNodeIds: string[];
   selectedEdgeId: string | null;
   selectedGroupId: string | null;
@@ -149,6 +151,8 @@ interface GraphState {
   initFromDb: () => Promise<void>;
   dismissDbError: () => void;
   setViewMode: (mode: ViewMode) => void;
+  setCanvas3dScope: (scope: 'board' | 'universe') => void;
+  openUniverse3D: () => void;
   setSelectedNodes: (ids: string[]) => void;
   selectSingleNode: (id: string | null, openInspector?: boolean) => void;
   selectEdge: (id: string | null, openInspector?: boolean) => void;
@@ -184,8 +188,14 @@ interface GraphState {
   // Node/Edge/Group CRUD
   addNode: (position2D: { x: number; y: number }, partial?: Partial<NodeData>) => NodeData;
   addChildNode: (parentId: string) => NodeData | null;
+  addChildNodesBulk: (
+    parentId: string,
+    items: Array<{ title: string; description?: string; tags?: string[] }>,
+  ) => NodeData[];
   addSiblingNode: (nodeId: string) => NodeData | null;
+  reparentNode: (childId: string, newParentId: string) => boolean;
   updateNode: (id: string, patch: Partial<NodeData>) => void;
+  updateNodesBulk: (ids: string[], patch: Partial<NodeData>) => void;
   toggleSubtreeCollapse: (nodeId: string) => void;
   moveNodes: (
     updates: Array<{ id: string; position2D: { x: number; y: number } }>,
@@ -217,7 +227,10 @@ interface GraphState {
   ungroup: (id: string) => void;
   deleteGroupAndMembers: (id: string) => void;
 
-  applyAutoLayout: (direction?: LayoutDirection) => void;
+  applyAutoLayout: (
+    direction?: LayoutDirection,
+    nodeSizes?: Map<string, { width: number; height: number }>,
+  ) => void;
   importGraph: (
     payload: { nodes: NodeData[]; edges: EdgeData[]; groups: GroupData[] },
     mode: 'replace' | 'merge' | 'new-board',
@@ -317,6 +330,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
     edges: [],
     groups: [],
     viewMode: '2d',
+    canvas3dScope: 'board',
     selectedNodeIds: [],
     selectedEdgeId: null,
     selectedGroupId: null,
@@ -345,7 +359,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
 
     initFromDb: async () => {
       try {
-        await seedStarterGraphIfNeeded();
+        await seedStarterGraphIfNeeded(useSettingsStore.getState().locale);
         let boards = await loadActiveBoards();
         if (boards.length === 0) {
           const now = Date.now();
@@ -402,6 +416,17 @@ export const useGraphStore = create<GraphState>((set, get) => {
             : mode === 'forum'
               ? tStore().switchedForum
               : tStore().switched2d,
+      }),
+
+    setCanvas3dScope: (scope) => set({ canvas3dScope: scope }),
+
+    openUniverse3D: () =>
+      set({
+        viewMode: '3d',
+        canvas3dScope: 'universe',
+        lassoMode: false,
+        editingNodeId: null,
+        statusAnnouncement: tStore().switched3d,
       }),
 
     setSelectedNodes: (ids) =>
@@ -885,6 +910,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
         icon: partial.icon,
         status: partial.status,
         url: partial.url,
+        linkedBoardId: partial.linkedBoardId,
         collapsed: partial.collapsed,
         position2D: {
           x: Math.round(position2D.x),
@@ -906,6 +932,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
 
       persistSafely(upsertNodeLocal(newNode), 'addNode');
       notifyDirty();
+      ensureNodeVisible2D(newNode.id);
       return newNode;
     },
 
@@ -920,25 +947,78 @@ export const useGraphStore = create<GraphState>((set, get) => {
       const existingChildEdges = state.edges.filter(
         (e) => e.sourceId === parentId && e.type === 'hierarchy',
       );
-      const childOffsetY =
-        existingChildEdges.length === 0
-          ? 0
-          : (existingChildEdges.length % 2 === 1 ? 1 : -1) *
-            Math.ceil(existingChildEdges.length / 2) *
-            115;
+      const layoutDir = useSettingsStore.getState().preferredLayoutDirection;
+      const altIndex = existingChildEdges.length;
+      const spreadStep =
+        altIndex === 0 ? 0 : (altIndex % 2 === 1 ? 1 : -1) * Math.ceil(altIndex / 2);
+
+      let targetX = parent.position2D.x + 290;
+      let targetY = parent.position2D.y + spreadStep * 115;
+
+      if (layoutDir === 'TB') {
+        targetX = parent.position2D.x + spreadStep * 250;
+        targetY = parent.position2D.y + 150;
+      } else if (layoutDir === 'BALANCED') {
+        const parentIncoming = state.edges.find(
+          (e) => e.targetId === parentId && e.type === 'hierarchy',
+        );
+        const grandParent = parentIncoming
+          ? state.nodes.find((n) => n.id === parentIncoming.sourceId)
+          : undefined;
+
+        let side: 1 | -1 = 1;
+        if (!grandParent) {
+          side = altIndex % 2 === 0 ? 1 : -1;
+          const sideCount = Math.floor(altIndex / 2);
+          const sideSpread =
+            sideCount === 0
+              ? 0
+              : (sideCount % 2 === 1 ? 1 : -1) * Math.ceil(sideCount / 2);
+          targetX = parent.position2D.x + side * 300;
+          targetY = parent.position2D.y + sideSpread * 115;
+        } else {
+          side = parent.position2D.x < grandParent.position2D.x ? -1 : 1;
+          targetX = parent.position2D.x + side * 290;
+          targetY = parent.position2D.y + spreadStep * 115;
+        }
+      }
+
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const collides = state.nodes.some(
+          (n) =>
+            Math.abs(n.position2D.x - targetX) < 180 &&
+            Math.abs(n.position2D.y - targetY) < 92,
+        );
+        if (!collides) break;
+        if (layoutDir === 'TB') {
+          targetX += 240;
+        } else {
+          targetY += 108;
+        }
+      }
 
       const now = Date.now();
+      const isParentRoot = !state.edges.some(
+        (e) => e.targetId === parentId && e.type === 'hierarchy',
+      );
+      const branchPalette = NODE_COLOR_PALETTE.filter(
+        (c) => c.toLowerCase() !== parent.color.toLowerCase(),
+      );
+      const branchColor = isParentRoot
+        ? (branchPalette[existingChildEdges.length % branchPalette.length] ?? parent.color)
+        : parent.color;
+
       const newNode: NodeData = {
         id: createId('node'),
         boardId: state.activeBoardId,
         title: tStore().defaultChildTitle,
         description: '',
-        color: parent.color,
+        color: branchColor,
         tags: [],
         groupId: parent.groupId ?? null,
         position2D: {
-          x: Math.round(parent.position2D.x + 290),
-          y: Math.round(parent.position2D.y + childOffsetY),
+          x: Math.round(targetX),
+          y: Math.round(targetY),
         },
         createdAt: now,
         updatedAt: now,
@@ -952,7 +1032,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
         targetId: newNode.id,
         type: 'hierarchy',
         direction: 'forward',
-        color: parent.color,
+        color: branchColor,
         updatedAt: now,
         syncStatus: 'dirty',
       };
@@ -993,7 +1073,159 @@ export const useGraphStore = create<GraphState>((set, get) => {
       persistSafely(upsertNodeLocal(newNode), 'addChildNode-node');
       persistSafely(upsertEdgeLocal(newEdge), 'addChildNode-edge');
       notifyDirty();
+      ensureNodeVisible2D(newNode.id);
       return newNode;
+    },
+
+    addChildNodesBulk: (parentId, items) => {
+      const state = get();
+      if (state.readOnlyPreview || items.length === 0) return [];
+      const parent = state.nodes.find((n) => n.id === parentId);
+      if (!parent) return [];
+
+      pushUndo();
+
+      const existingChildEdges = state.edges.filter(
+        (e) => e.sourceId === parentId && e.type === 'hierarchy',
+      );
+      const layoutDir = useSettingsStore.getState().preferredLayoutDirection;
+      const isParentRoot = !state.edges.some(
+        (e) => e.targetId === parentId && e.type === 'hierarchy',
+      );
+      const branchPalette = NODE_COLOR_PALETTE.filter(
+        (c) => c.toLowerCase() !== parent.color.toLowerCase(),
+      );
+      const parentIncoming = state.edges.find(
+        (e) => e.targetId === parentId && e.type === 'hierarchy',
+      );
+      const grandParent = parentIncoming
+        ? state.nodes.find((n) => n.id === parentIncoming.sourceId)
+        : undefined;
+
+      const occupied: Array<{ x: number; y: number }> = state.nodes.map((n) => n.position2D);
+      const now = Date.now();
+      const createdNodes: NodeData[] = [];
+      const createdEdges: EdgeData[] = [];
+
+      items.forEach((item, idx) => {
+        const altIndex = existingChildEdges.length + idx;
+        const spreadStep =
+          altIndex === 0 ? 0 : (altIndex % 2 === 1 ? 1 : -1) * Math.ceil(altIndex / 2);
+
+        let targetX = parent.position2D.x + 290;
+        let targetY = parent.position2D.y + spreadStep * 115;
+
+        if (layoutDir === 'TB') {
+          targetX = parent.position2D.x + spreadStep * 250;
+          targetY = parent.position2D.y + 150;
+        } else if (layoutDir === 'BALANCED') {
+          if (!grandParent) {
+            const side: 1 | -1 = altIndex % 2 === 0 ? 1 : -1;
+            const sideCount = Math.floor(altIndex / 2);
+            const sideSpread =
+              sideCount === 0
+                ? 0
+                : (sideCount % 2 === 1 ? 1 : -1) * Math.ceil(sideCount / 2);
+            targetX = parent.position2D.x + side * 300;
+            targetY = parent.position2D.y + sideSpread * 115;
+          } else {
+            const side: 1 | -1 = parent.position2D.x < grandParent.position2D.x ? -1 : 1;
+            const relIdx = idx - (items.length - 1) / 2;
+            targetX = parent.position2D.x + side * 290;
+            targetY =
+              parent.position2D.y +
+              (existingChildEdges.length === 0 ? relIdx * 110 : spreadStep * 115);
+          }
+        } else if (existingChildEdges.length === 0) {
+          targetY = parent.position2D.y + (idx - (items.length - 1) / 2) * 110;
+        }
+
+        for (let attempt = 0; attempt < 12; attempt++) {
+          const collides = occupied.some(
+            (pos) => Math.abs(pos.x - targetX) < 180 && Math.abs(pos.y - targetY) < 92,
+          );
+          if (!collides) break;
+          if (layoutDir === 'TB') targetX += 240;
+          else targetY += 108;
+        }
+
+        const pos = { x: Math.round(targetX), y: Math.round(targetY) };
+        occupied.push(pos);
+
+        const branchColor = isParentRoot
+          ? (branchPalette[altIndex % branchPalette.length] ?? parent.color)
+          : parent.color;
+
+        const newNode: NodeData = {
+          id: createId('node'),
+          boardId: state.activeBoardId,
+          title: item.title,
+          description: item.description ?? '',
+          color: branchColor,
+          tags: item.tags ?? [],
+          groupId: parent.groupId ?? null,
+          position2D: pos,
+          createdAt: now,
+          updatedAt: now,
+          syncStatus: 'dirty',
+        };
+        const newEdge: EdgeData = {
+          id: createId('edge'),
+          boardId: state.activeBoardId,
+          sourceId: parent.id,
+          targetId: newNode.id,
+          type: 'hierarchy',
+          direction: 'forward',
+          color: branchColor,
+          updatedAt: now,
+          syncStatus: 'dirty',
+        };
+        createdNodes.push(newNode);
+        createdEdges.push(newEdge);
+      });
+
+      const updatedNodes = state.nodes
+        .map((n) =>
+          n.id === parentId && n.collapsed
+            ? { ...n, collapsed: false, updatedAt: now, syncStatus: 'dirty' as const }
+            : n,
+        )
+        .concat(createdNodes);
+
+      let updatedGroups = state.groups;
+      const touchedGroup = parent.groupId
+        ? state.groups.find((g) => g.id === parent.groupId)
+        : undefined;
+
+      if (touchedGroup) {
+        const members = updatedNodes.filter((n) => n.groupId === touchedGroup.id);
+        const bounds = computeGroupBounds(touchedGroup, members);
+        const patchedGroup: GroupData = {
+          ...touchedGroup,
+          ...bounds,
+          updatedAt: now,
+          syncStatus: 'dirty',
+        };
+        updatedGroups = state.groups.map((g) => (g.id === patchedGroup.id ? patchedGroup : g));
+        persistSafely(upsertGroupLocal(patchedGroup), 'addChildNodesBulk-group');
+      }
+
+      set({
+        nodes: updatedNodes,
+        edges: [...state.edges, ...createdEdges],
+        groups: updatedGroups,
+        selectedNodeIds: [createdNodes[0].id],
+        selectedEdgeId: null,
+        selectedGroupId: null,
+        editingNodeId: null,
+        statusAnnouncement: tStore().childAdded(parent.title),
+      });
+
+      persistSafely(upsertNodesLocal(createdNodes), 'addChildNodesBulk-nodes');
+      persistSafely(upsertEdgesLocal(createdEdges), 'addChildNodesBulk-edges');
+      notifyDirty();
+      ensureNodeVisible2D(createdNodes[0].id);
+      return createdNodes;
     },
 
     addSiblingNode: (nodeId) => {
@@ -1009,6 +1241,13 @@ export const useGraphStore = create<GraphState>((set, get) => {
         return get().addChildNode(incomingHierarchy.sourceId);
       }
 
+      const hasOutgoingHierarchy = state.edges.some(
+        (e) => e.sourceId === nodeId && e.type === 'hierarchy',
+      );
+      if (hasOutgoingHierarchy) {
+        return get().addChildNode(nodeId);
+      }
+
       return get().addNode(
         {
           x: current.position2D.x,
@@ -1020,6 +1259,138 @@ export const useGraphStore = create<GraphState>((set, get) => {
           groupId: current.groupId ?? null,
         },
       );
+    },
+
+    reparentNode: (childId, newParentId) => {
+      const state = get();
+      if (state.readOnlyPreview || childId === newParentId) return false;
+      const child = state.nodes.find((n) => n.id === childId);
+      const newParent = state.nodes.find((n) => n.id === newParentId);
+      if (!child || !newParent) return false;
+
+      // Reject if newParent is already the direct hierarchy parent
+      if (
+        state.edges.some(
+          (e) => e.sourceId === newParentId && e.targetId === childId && e.type === 'hierarchy',
+        )
+      ) {
+        return false;
+      }
+
+      // Guard against hierarchy cycles (newParentId inside childId's subtree)
+      const queue = [childId];
+      const visited = new Set<string>([childId]);
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const e of state.edges) {
+          if (e.sourceId === cur && e.type === 'hierarchy' && !visited.has(e.targetId)) {
+            if (e.targetId === newParentId) return false;
+            visited.add(e.targetId);
+            queue.push(e.targetId);
+          }
+        }
+      }
+
+      pushUndo();
+
+      const now = Date.now();
+      const oldIncoming = state.edges.filter(
+        (e) => e.targetId === childId && e.type === 'hierarchy',
+      );
+      const deletedOldEdges = oldIncoming.map((e) => ({
+        ...e,
+        updatedAt: now,
+        syncStatus: 'deleted' as const,
+      }));
+      const oldIds = new Set(oldIncoming.map((e) => e.id));
+
+      const existingChildCount = state.edges.filter(
+        (e) => e.sourceId === newParentId && e.type === 'hierarchy' && !oldIds.has(e.id),
+      ).length;
+      const layoutDir = useSettingsStore.getState().preferredLayoutDirection;
+
+      // If dropped overlapping newParent, snap cleanly beside newParent
+      const overlapsParent =
+        Math.abs(child.position2D.x - newParent.position2D.x) < 220 &&
+        Math.abs(child.position2D.y - newParent.position2D.y) < 110;
+
+      let nextPos = child.position2D;
+      if (overlapsParent) {
+        const spread =
+          existingChildCount === 0
+            ? 0
+            : (existingChildCount % 2 === 1 ? 1 : -1) * Math.ceil(existingChildCount / 2);
+        let tx = newParent.position2D.x + 290;
+        let ty = newParent.position2D.y + spread * 115;
+        if (layoutDir === 'TB') {
+          tx = newParent.position2D.x + spread * 250;
+          ty = newParent.position2D.y + 150;
+        } else if (layoutDir === 'BALANCED') {
+          const pIn = state.edges.find(
+            (e) => e.targetId === newParentId && e.type === 'hierarchy' && !oldIds.has(e.id),
+          );
+          const gp = pIn ? state.nodes.find((n) => n.id === pIn.sourceId) : undefined;
+          const side: 1 | -1 = gp
+            ? newParent.position2D.x < gp.position2D.x
+              ? -1
+              : 1
+            : existingChildCount % 2 === 0
+              ? 1
+              : -1;
+          tx = newParent.position2D.x + side * 290;
+        }
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const collides = state.nodes.some(
+            (n) =>
+              n.id !== childId &&
+              Math.abs(n.position2D.x - tx) < 180 &&
+              Math.abs(n.position2D.y - ty) < 92,
+          );
+          if (!collides) break;
+          if (layoutDir === 'TB') tx += 240;
+          else ty += 108;
+        }
+        nextPos = { x: Math.round(tx), y: Math.round(ty) };
+      }
+
+      const newEdge: EdgeData = {
+        id: createId('edge'),
+        boardId: state.activeBoardId,
+        sourceId: newParentId,
+        targetId: childId,
+        type: 'hierarchy',
+        direction: 'forward',
+        color: newParent.color,
+        updatedAt: now,
+        syncStatus: 'dirty',
+      };
+
+      const nextNodes = state.nodes.map((n) => {
+        if (n.id === childId) {
+          return { ...n, position2D: nextPos, updatedAt: now, syncStatus: 'dirty' as const };
+        }
+        if (n.id === newParentId && n.collapsed) {
+          return { ...n, collapsed: false, updatedAt: now, syncStatus: 'dirty' as const };
+        }
+        return n;
+      });
+
+      const nextEdges = state.edges.filter((e) => !oldIds.has(e.id)).concat(newEdge);
+
+      set({
+        nodes: nextNodes,
+        edges: nextEdges,
+        selectedNodeIds: [childId],
+        selectedEdgeId: null,
+        selectedGroupId: null,
+        statusAnnouncement: tStore().childAdded(newParent.title),
+      });
+
+      const changedNodes = nextNodes.filter((n) => n.id === childId || (n.id === newParentId && newParent.collapsed));
+      persistSafely(upsertNodesLocal(changedNodes), 'reparentNode-nodes');
+      persistSafely(upsertEdgesLocal([...deletedOldEdges, newEdge]), 'reparentNode-edges');
+      notifyDirty();
+      return true;
     },
 
     updateNode: (id, patch) => {
@@ -1074,6 +1445,61 @@ export const useGraphStore = create<GraphState>((set, get) => {
 
       set({ nodes: updatedNodes, groups: updatedGroups });
       persistSafely(upsertNodeLocal(updatedNode), 'updateNode');
+      notifyDirty();
+    },
+
+    updateNodesBulk: (ids, patch) => {
+      const state = get();
+      if (state.readOnlyPreview || ids.length === 0) return;
+      const idSet = new Set(ids);
+      const hasAny = state.nodes.some((n) => idSet.has(n.id));
+      if (!hasAny) return;
+
+      pushUndo();
+
+      const now = Date.now();
+      const changedNodes: NodeData[] = [];
+      const affectedGroupIds = new Set<string>();
+
+      const updatedNodes = state.nodes.map((node) => {
+        if (!idSet.has(node.id)) return node;
+        if ('groupId' in patch) {
+          if (node.groupId) affectedGroupIds.add(node.groupId);
+          if (patch.groupId) affectedGroupIds.add(patch.groupId);
+        }
+        const next: NodeData = {
+          ...node,
+          ...patch,
+          updatedAt: now,
+          syncStatus: 'dirty',
+        };
+        changedNodes.push(next);
+        return next;
+      });
+
+      let updatedGroups = state.groups;
+      if ('groupId' in patch && affectedGroupIds.size > 0) {
+        const changedGroups: GroupData[] = [];
+        updatedGroups = state.groups.map((grp) => {
+          if (!affectedGroupIds.has(grp.id)) return grp;
+          const members = updatedNodes.filter((n) => n.groupId === grp.id);
+          const bounds = computeGroupBounds(grp, members);
+          const nextGrp: GroupData = {
+            ...grp,
+            ...bounds,
+            updatedAt: now,
+            syncStatus: 'dirty',
+          };
+          changedGroups.push(nextGrp);
+          return nextGrp;
+        });
+        if (changedGroups.length > 0) {
+          persistSafely(upsertGroupsLocal(changedGroups), 'updateNodesBulk-groups');
+        }
+      }
+
+      set({ nodes: updatedNodes, groups: updatedGroups });
+      persistSafely(upsertNodesLocal(changedNodes), 'updateNodesBulk-nodes');
       notifyDirty();
     },
 
@@ -1200,6 +1626,14 @@ export const useGraphStore = create<GraphState>((set, get) => {
         }
       }
 
+      const nextPresOrder = state.presentationMode
+        ? state.presentationOrder.filter((pid) => !idSet.has(pid))
+        : state.presentationOrder;
+      const nextPresActive = state.presentationMode && nextPresOrder.length > 0;
+      const nextPresIdx = nextPresActive
+        ? Math.min(state.presentationIndex, nextPresOrder.length - 1)
+        : 0;
+
       set({
         nodes: remainingNodes,
         edges: remainingEdges,
@@ -1209,6 +1643,9 @@ export const useGraphStore = create<GraphState>((set, get) => {
         selectedGroupId: null,
         editingNodeId: null,
         inspectorOpen: false,
+        presentationMode: nextPresActive,
+        presentationOrder: nextPresActive ? nextPresOrder : [],
+        presentationIndex: nextPresIdx,
         statusAnnouncement: tStore().nodesDeleted(deletedNodes.length),
       });
 
@@ -1663,11 +2100,12 @@ export const useGraphStore = create<GraphState>((set, get) => {
       }
     },
 
-    applyAutoLayout: (direction = 'LR') => {
+    applyAutoLayout: (direction = useSettingsStore.getState().preferredLayoutDirection, nodeSizes) => {
       const state = get();
       if (state.nodes.length === 0 || state.readOnlyPreview) return;
 
       pushUndo();
+      useSettingsStore.getState().setPreferredLayoutDirection(direction);
 
       const now = Date.now();
       const { nodePositions, groupBounds } = computeDagreLayout(
@@ -1675,6 +2113,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
         state.edges,
         state.groups,
         direction,
+        nodeSizes,
       );
 
       const nextNodes = state.nodes.map((node) => ({
@@ -1981,6 +2420,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
         presentationMode: true,
         presentationOrder: order,
         presentationIndex: 0,
+        studyMode: false,
         selectedNodeIds: [order[0]],
         selectedEdgeId: null,
         selectedGroupId: null,
@@ -2023,10 +2463,16 @@ export const useGraphStore = create<GraphState>((set, get) => {
     },
 
     toggleStudyMode: () => {
-      set((state) => ({
-        studyMode: !state.studyMode,
-        revealedStudyNodeIds: [],
-      }));
+      set((state) => {
+        const nextStudy = !state.studyMode;
+        return {
+          studyMode: nextStudy,
+          revealedStudyNodeIds: [],
+          presentationMode: nextStudy ? false : state.presentationMode,
+          presentationOrder: nextStudy ? [] : state.presentationOrder,
+          presentationIndex: nextStudy ? 0 : state.presentationIndex,
+        };
+      });
     },
 
     toggleRevealStudyNode: (nodeId) => {

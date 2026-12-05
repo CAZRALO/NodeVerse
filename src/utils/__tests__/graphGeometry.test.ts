@@ -7,6 +7,7 @@ import {
   computeNodeHierarchyMeta,
   computeSmartHandles,
   extractWikilinkTitles,
+  findNextTreeNavigationNode,
   pointInPolygon,
   stripMarkdownExcerpt,
 } from '../graphGeometry';
@@ -233,5 +234,55 @@ describe('graphGeometry utilities', () => {
       ['n3', 1, false],
       ['n4', 0, true],
     ]);
+  });
+
+  it('keeps hierarchy handles consistent along layout axis and navigates tree with arrow keys', () => {
+    // Tall vertical offset from parent to child in LR/BALANCED still connects horizontally
+    expect(
+      computeSmartHandles(
+        { x: 0, y: 0 },
+        { x: 240, y: 400 },
+        { edgeType: 'hierarchy', layoutDirection: 'BALANCED' },
+      ),
+    ).toEqual({ sourceHandle: 'right', targetHandle: 'left' });
+
+    expect(
+      computeSmartHandles(
+        { x: 400, y: 0 },
+        { x: 100, y: 350 },
+        { edgeType: 'hierarchy', layoutDirection: 'BALANCED' },
+      ),
+    ).toEqual({ sourceHandle: 'left', targetHandle: 'right' });
+
+    expect(
+      computeSmartHandles(
+        { x: 0, y: 0 },
+        { x: 350, y: 140 },
+        { edgeType: 'hierarchy', layoutDirection: 'TB' },
+      ),
+    ).toEqual({ sourceHandle: 'bottom', targetHandle: 'top' });
+
+    const treeNodes = [
+      { id: 'root', position2D: { x: 500, y: 300 } },
+      { id: 'r1', position2D: { x: 800, y: 200 } },
+      { id: 'r2', position2D: { x: 800, y: 400 } },
+      { id: 'r1a', position2D: { x: 1100, y: 200 } },
+      { id: 'l1', position2D: { x: 200, y: 300 } },
+    ];
+    const treeEdges: Array<{ sourceId: string; targetId: string; type: 'hierarchy' | 'relation' }> = [
+      { sourceId: 'root', targetId: 'r1', type: 'hierarchy' },
+      { sourceId: 'root', targetId: 'r2', type: 'hierarchy' },
+      { sourceId: 'r1', targetId: 'r1a', type: 'hierarchy' },
+      { sourceId: 'root', targetId: 'l1', type: 'hierarchy' },
+    ];
+
+    // Root -> right/left children, child -> parent, sibling stepping, and spatial fallback
+    expect(findNextTreeNavigationNode('root', 'ArrowRight', treeNodes, treeEdges)).toBe('r1');
+    expect(findNextTreeNavigationNode('root', 'ArrowLeft', treeNodes, treeEdges)).toBe('l1');
+    expect(findNextTreeNavigationNode('r1', 'ArrowLeft', treeNodes, treeEdges)).toBe('root');
+    expect(findNextTreeNavigationNode('r1', 'ArrowRight', treeNodes, treeEdges)).toBe('r1a');
+    expect(findNextTreeNavigationNode('r1', 'ArrowDown', treeNodes, treeEdges)).toBe('r2');
+    expect(findNextTreeNavigationNode('r2', 'ArrowUp', treeNodes, treeEdges)).toBe('r1');
+    expect(findNextTreeNavigationNode('l1', 'ArrowRight', treeNodes, treeEdges)).toBe('root');
   });
 });

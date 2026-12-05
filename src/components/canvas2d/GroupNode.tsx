@@ -18,10 +18,12 @@ const COLLAPSED_HANDLE_CLS =
 function GroupNodeComponent({ data, selected }: NodeProps<GroupFlowNode>): React.ReactElement {
   const { group, memberCount } = data;
   const t = useI18n();
+  const readOnlyPreview = useGraphStore((s) => s.readOnlyPreview);
   const updateGroup = useGraphStore((s) => s.updateGroup);
   const toggleGroupCollapsed = useGraphStore((s) => s.toggleGroupCollapsed);
   const ungroup = useGraphStore((s) => s.ungroup);
   const selectGroup = useGraphStore((s) => s.selectGroup);
+  const isReadOnly = Boolean(readOnlyPreview);
 
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(group.name);
@@ -73,12 +75,13 @@ function GroupNodeComponent({ data, selected }: NodeProps<GroupFlowNode>): React
             width: COLLAPSED_GROUP_WIDTH,
             height: COLLAPSED_GROUP_HEIGHT,
             borderColor: selected ? 'var(--nv-emerald)' : group.color,
-            background: `linear-gradient(155deg var(--in-oklab), ${group.color}1f 0%, var(--nv-surface) 60%)`,
+            backgroundColor: 'var(--nv-surface)',
+            backgroundImage: `linear-gradient(155deg var(--in-oklab), ${group.color}1c 0%, transparent 62%)`,
             boxShadow: selected
               ? `var(--nv-inner-highlight), 0 0 0 2px ${group.color}44, var(--nv-shadow-md)`
               : 'var(--nv-inner-highlight), var(--nv-shadow-md)',
           }}
-          className="relative flex flex-col justify-between rounded-2xl border-2 p-3 backdrop-blur-md"
+          className="relative flex flex-col justify-between rounded-2xl border-2 p-3"
         >
           <Handle id="top" type="source" position={Position.Top} className={COLLAPSED_HANDLE_CLS} />
           <Handle id="right" type="source" position={Position.Right} className={COLLAPSED_HANDLE_CLS} />
@@ -131,13 +134,16 @@ function GroupNodeComponent({ data, selected }: NodeProps<GroupFlowNode>): React
       style={{
         width,
         height,
+        borderWidth: '1.5px',
+        borderStyle: selected ? 'solid' : 'dashed',
         borderColor: selected ? 'var(--nv-emerald)' : `${group.color}66`,
-        backgroundColor: `${group.color}0e`,
+        backgroundColor: 'var(--nv-group-bg)',
+        backgroundImage: `linear-gradient(180deg var(--in-oklab), ${group.color}10 0%, ${group.color}06 100%)`,
         boxShadow: selected
           ? `var(--nv-inner-highlight), 0 0 0 2px ${group.color}38, var(--nv-shadow-md)`
           : `var(--nv-inner-highlight), var(--nv-shadow-sm)`,
       }}
-      className="relative rounded-2xl border backdrop-blur-[3px] transition-colors"
+      className="relative rounded-2xl transition-colors"
     >
       {/* Header bar */}
       <div
@@ -147,10 +153,11 @@ function GroupNodeComponent({ data, selected }: NodeProps<GroupFlowNode>): React
         }}
         onDoubleClick={(e) => {
           e.stopPropagation();
-          setEditing(true);
+          if (!isReadOnly) setEditing(true);
         }}
         style={{
-          background: `linear-gradient(90deg var(--in-oklab), ${group.color}24, ${group.color}0d)`,
+          backgroundColor: 'var(--nv-group-header-bg)',
+          backgroundImage: `linear-gradient(90deg var(--in-oklab), ${group.color}1a 0%, transparent 72%)`,
           borderBottomColor: `${group.color}2e`,
         }}
         className="flex items-center justify-between gap-2 rounded-t-[15px] border-b px-3 py-2"
@@ -169,7 +176,11 @@ function GroupNodeComponent({ data, selected }: NodeProps<GroupFlowNode>): React
               onBlur={commitName}
               onKeyDown={(e) => {
                 e.stopPropagation();
-                if (e.key === 'Enter') commitName();
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitName();
+                }
                 if (e.key === 'Escape') {
                   setDraftName(group.name);
                   setEditing(false);
@@ -188,32 +199,34 @@ function GroupNodeComponent({ data, selected }: NodeProps<GroupFlowNode>): React
           </span>
         </div>
 
-        <div className="nodrag flex items-center gap-1">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleGroupCollapsed(group.id);
-            }}
-            title={t.canvas2d.collapseGroup}
-            aria-label={t.canvas2d.collapseGroupAria(group.name)}
-            className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--nv-chrome)] text-[var(--nv-text-muted)] transition hover:text-[var(--nv-text)]"
-          >
-            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              ungroup(group.id);
-            }}
-            title={t.canvas2d.ungroup}
-            aria-label={t.canvas2d.ungroupAria(group.name)}
-            className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--nv-chrome)] text-[var(--nv-text-muted)] transition hover:bg-rose-500/20 hover:text-rose-500"
-          >
-            <Ungroup className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </div>
+        {!isReadOnly && (
+          <div className="nodrag flex items-center gap-1">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleGroupCollapsed(group.id);
+              }}
+              title={t.canvas2d.collapseGroup}
+              aria-label={t.canvas2d.collapseGroupAria(group.name)}
+              className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--nv-chrome)] text-[var(--nv-text-muted)] transition hover:text-[var(--nv-text)]"
+            >
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                ungroup(group.id);
+              }}
+              title={t.canvas2d.ungroup}
+              aria-label={t.canvas2d.ungroupAria(group.name)}
+              className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--nv-chrome)] text-[var(--nv-text-muted)] transition hover:bg-rose-500/20 hover:text-rose-500"
+            >
+              <Ungroup className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
